@@ -20,7 +20,10 @@
 //
 // Fault hooks for the negative controls of the xsim ladder only (never
 // defined in a build): ARGUS_SPECTRUM_FAULT_NO_WINDOW (window = 1.0),
-// ARGUS_SPECTRUM_FAULT_WIN_SHIFT (window index off by one sample).
+// ARGUS_SPECTRUM_FAULT_WIN_SHIFT (window index off by one sample),
+// ARGUS_SPECTRUM_FAULT_BIN_OFFSET (each bin word sent one bin late),
+// ARGUS_SPECTRUM_FAULT_SEQ_REPEAT (header sequence with bit 0 cleared, so
+// odd sequences repeat the even ones before them).
 // ***************************************************************************
 
 `timescale 1ns/100ps
@@ -232,6 +235,10 @@ module argus_spectrum_fft #(
   reg         p_valid;
 
   wire f_beat = f_valid & f_ready;
+`ifdef ARGUS_SPECTRUM_FAULT_BIN_OFFSET
+  reg [31:0] f_prev = 32'd0;
+  always @(posedge clk) if (f_beat) f_prev <= f_data;
+`endif
   assign meta_pop = (state == S_TRL && (!xfer_req || (m_ready && k == 3'd7))) ||
                     (state == S_DROP && f_beat && f_last);
 
@@ -245,7 +252,11 @@ module argus_spectrum_fft #(
         case (k)
           3'd0: p_data = SYNC;
           3'd1: p_data = {16'd0, L5, h_ch, h_side, VERSION};
+`ifdef ARGUS_SPECTRUM_FAULT_SEQ_REPEAT
+          3'd2: p_data = {h_seq[31:1], 1'b0};
+`else
           3'd2: p_data = h_seq;
+`endif
           3'd3: p_data = dropped_at_start;
           3'd4: p_data = h_stamp[31:0];
           3'd5: p_data = h_stamp[63:32];
@@ -255,7 +266,11 @@ module argus_spectrum_fft #(
       end
       S_BIN: begin
         p_valid = f_valid & xfer_req;
+`ifdef ARGUS_SPECTRUM_FAULT_BIN_OFFSET
+        p_data  = f_prev;
+`else
         p_data  = f_data;
+`endif
         f_ready = m_ready & xfer_req;
       end
       S_TRL: begin

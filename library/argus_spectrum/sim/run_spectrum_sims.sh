@@ -4,8 +4,9 @@
 # independent numpy check (spectrum_sim.py); the expected verdict; the
 # verdict; for a negative control, the check that must fail.
 #
-#   ./run_spectrum_sims.sh [PYTHON]   (Vivado 2026.1; PYTHON with numpy,
-#                                      default ~/w/RnP/venv-3.13/bin/python)
+#   ./run_spectrum_sims.sh [--1k-only] [PYTHON]
+#     Vivado 2026.1; PYTHON with numpy, default ~/w/RnP/venv-3.13/bin/python.
+#     --1k-only skips the 64K row (about 45 minutes); the rest takes minutes.
 #
 # Exit 0 only if every expectation holds. Work files stay in the printed
 # temp directory.
@@ -13,6 +14,8 @@ set -u
 cd "$(dirname "$0")"
 SIM="$PWD"
 LIBD="$(cd .. && pwd)"
+ONLY1K=0
+if [ "${1:-}" = "--1k-only" ]; then ONLY1K=1; shift; fi
 PY="${1:-$HOME/w/RnP/venv-3.13/bin/python}"
 VIVADO_SETTINGS="$HOME/tools/Xilinx/2026.1/Vivado/settings64.sh"
 [ -f "$VIVADO_SETTINGS" ] || { echo "Vivado 2026.1 not found at $VIVADO_SETTINGS"; exit 2; }
@@ -70,15 +73,19 @@ row neg_no_window       1k       10 FAIL "ARGUS_SPECTRUM_FAULT_NO_WINDOW"   win
 row neg_win_shift       1k       10 FAIL "ARGUS_SPECTRUM_FAULT_WIN_SHIFT"   win
 row neg_drop_word       1k       10 FAIL "FAULT_DROP_WORD"                  packets
 row neg_prev_exp        1k       10 FAIL "FAULT_PREV_EXP"                   status
+row neg_bin_offset      1k       10 FAIL "ARGUS_SPECTRUM_FAULT_BIN_OFFSET"  bins
+row neg_seq_repeat      1k       10 FAIL "ARGUS_SPECTRUM_FAULT_SEQ_REPEAT"  packets
 row neg_truncation      1k_trunc 10 FAIL ""                                 bias
 # S1, S2: clean, with input gaps, with output backpressure, both.
 row n1k_clean           1k       10 PASS ""
 row n1k_gaps            1k       10 PASS "GAPS"
 row n1k_backpressure    1k       10 PASS "BACKPRESSURE"
 row n1k_gaps_bp         1k       10 PASS "GAPS BACKPRESSURE"
-# The real size, 64K points (long: about half an hour).
-ip 64k 16
-row n64k_gaps_bp        64k      16 PASS "GAPS BACKPRESSURE"
+# The real size, 64K points (long: about 45 minutes).
+if [ "$ONLY1K" = 0 ]; then
+  ip 64k 16
+  row n64k_gaps_bp        64k      16 PASS "GAPS BACKPRESSURE"
+fi
 
 for d in "$W"/n[0-9]*/check.log; do echo "$(basename "$(dirname "$d")"): $(grep -E '^check bins|^info' "$d" | cut -c15- | tr '\n' ';')"; done
 [ "$fail" = 0 ] && echo "RESULT: PASS" || echo "RESULT: FAIL"
