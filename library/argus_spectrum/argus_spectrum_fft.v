@@ -12,6 +12,11 @@
 //   ->  packet of 16 + N words on m_*: 8 header words, N bins
 //       {Im[31:16], Re[15:0]}, 8 trailer words (spec 3.5)
 //
+// s_flag_ovf (sticky, from the capture) goes in header word 7 with
+// fft_error. s_duration (the set's capture duration) goes in trailer word
+// 3; that word waits for s_duration_valid. idle: no frame anywhere in the
+// block (between a frame's first sample and the end of its packet).
+//
 // Drop rule (spec 3.6): a packet starts only while xfer_req is high; if it
 // is low, the whole packet is read out of the core and discarded. If
 // xfer_req falls during a packet, the rest of it is discarded. Either way
@@ -23,7 +28,9 @@
 // ARGUS_SPECTRUM_FAULT_WIN_SHIFT (window index off by one sample),
 // ARGUS_SPECTRUM_FAULT_BIN_OFFSET (each bin word sent one bin late),
 // ARGUS_SPECTRUM_FAULT_SEQ_REPEAT (header sequence with bit 0 cleared, so
-// odd sequences repeat the even ones before them).
+// odd sequences repeat the even ones before them),
+// ARGUS_SPECTRUM_FAULT_NO_DROP_RULE (xfer_req ignored: packets wait for
+// m_ready instead of being dropped).
 // ***************************************************************************
 
 `timescale 1ns/100ps
@@ -43,6 +50,9 @@ module argus_spectrum_fft #(
   input      [31:0] s_seq,
   input      [63:0] s_stamp,
   input      [31:0] s_ticks_missed,
+  input             s_flag_ovf,
+  input      [31:0] s_duration,
+  input             s_duration_valid,
 
   input             xfer_req,
   output            m_valid,
@@ -50,7 +60,8 @@ module argus_spectrum_fft #(
   output     [31:0] m_data,
 
   output reg [31:0] packets_dropped,
-  output reg        fft_error
+  output reg        fft_error,
+  output            idle
 );
 
   localparam N = 1 << LOG2N;
@@ -79,6 +90,7 @@ module argus_spectrum_fft #(
   wire         meta_push;
   wire         meta_pop;
   wire [MW-1:0] meta_in = {s_side, s_ch, s_seq, s_stamp, s_ticks_missed};
+  assign idle = meta_count == 2'd0;
 
   always @(posedge clk) begin
     if (rst) begin
@@ -235,11 +247,17 @@ module argus_spectrum_fft #(
   reg         p_valid;
 
   wire f_beat = f_valid & f_ready;
+`ifdef ARGUS_SPECTRUM_FAULT_NO_DROP_RULE
+  wire xr = 1'b1;
+`else
+  wire xr = xfer_req;
+`endif
+  wire dur_ok = k != 3'd3 || s_duration_valid;   // trailer word 3 waits
 `ifdef ARGUS_SPECTRUM_FAULT_BIN_OFFSET
   reg [31:0] f_prev = 32'd0;
   always @(posedge clk) if (f_beat) f_prev <= f_data;
 `endif
-  assign meta_pop = (state == S_TRL && (!xfer_req || (m_ready && k == 3'd7))) ||
+  assign meta_pop = (state == S_TRL && (!xr || (m_ready && k == 3'd7))) ||
                     (state == S_DROP && f_beat && f_last);
 
   always @(*) begin
@@ -248,7 +266,7 @@ module argus_spectrum_fft #(
     f_ready = 1'b0;
     case (state)
       S_HDR: begin
-        p_valid = xfer_req;
+        p_valid = xr;
         case (k)
           3'd0: p_data = SYNC;
           3'd1: p_data = {16'd0, L5, h_ch, h_side, VERSION};
@@ -261,24 +279,26 @@ module argus_spectrum_fft #(
           3'd4: p_data = h_stamp[31:0];
           3'd5: p_data = h_stamp[63:32];
           3'd6: p_data = h_ticks;
+          3'd7: p_data = {30'd0, s_flag_ovf, fft_error};
           default: p_data = 32'd0;
         endcase
       end
       S_BIN: begin
-        p_valid = f_valid & xfer_req;
+        p_valid = f_valid & xr;
 `ifdef ARGUS_SPECTRUM_FAULT_BIN_OFFSET
         p_data  = f_prev;
 `else
         p_data  = f_data;
 `endif
-        f_ready = m_ready & xfer_req;
+        f_ready = m_ready & xr;
       end
       S_TRL: begin
-        p_valid = xfer_req;
+        p_valid = xr & dur_ok;
         case (k)
           3'd0: p_data = SEND;
           3'd1: p_data = {27'd0, blk_exp};
           3'd2: p_data = h_seq;
+          3'd3: p_data = s_duration;
           default: p_data = 32'd0;
         endcase
       end
@@ -310,7 +330,7 @@ module argus_spectrum_fft #(
           k <= 3'd0;
           if (f_valid && meta_count != 2'd0) begin
             dropped_at_start <= packets_dropped;
-            if (xfer_req) begin
+            if (xr) begin
               state <= S_HDR;
             end else begin
               state <= S_DROP;
@@ -319,7 +339,7 @@ module argus_spectrum_fft #(
           end
         end
         S_HDR: begin
-          if (!xfer_req) begin
+          if (!xr) begin
             state <= S_DROP;
             packets_dropped <= packets_dropped + 1'b1;
           end else if (m_ready) begin
@@ -328,7 +348,7 @@ module argus_spectrum_fft #(
           end
         end
         S_BIN: begin
-          if (!xfer_req) begin
+          if (!xr) begin
             state <= S_DROP;
             packets_dropped <= packets_dropped + 1'b1;
           end else if (f_beat && f_last) begin
@@ -337,10 +357,10 @@ module argus_spectrum_fft #(
           end
         end
         S_TRL: begin
-          if (!xfer_req) begin
+          if (!xr) begin
             state <= S_IDLE;
             packets_dropped <= packets_dropped + 1'b1;
-          end else if (m_ready) begin
+          end else if (m_ready && dur_ok) begin
             k <= k + 1'b1;
             if (k == 3'd7) state <= S_IDLE;
           end

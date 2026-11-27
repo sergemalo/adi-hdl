@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# ARGUS-93: does argus_spectrum_fft (window, FFT 64K block floating point,
-# packetizer) close timing at sys_250m_clk (4.00 ns) on the ZCU102, and what
-# does it use?
+# ARGUS-93: does the spectrum block close timing at sys_250m_clk (4.00 ns)
+# on the ZCU102, and what does it use?
 #
-#   ./run_argus_spectrum_timing.sh   (needs Vivado 2026.1, a few minutes)
+#   ./run_argus_spectrum_timing.sh [TOP]   (Vivado 2026.1, a few minutes)
+#     TOP argus_spectrum_fft (default): window, FFT 64K BFP, packetizer
+#     TOP argus_spectrum: the whole block, l_clk at 4.069 ns (245.76 MHz)
 #
 # Out of context, in an empty device: optimistic against the full design;
 # only a full build settles it. Ports are not registered: input-to-output
 # paths (m_ready to the core's tready) are not timed here. Exit 0 only if
 # every expectation holds. Reports stay in the printed temp directory.
 set -u
+TOP="${1:-argus_spectrum_fft}"
+case "$TOP" in argus_spectrum_fft|argus_spectrum) ;; *) echo "unknown top $TOP"; exit 3 ;; esac
 cd "$(dirname "$0")"
 LIBD="$(cd .. && pwd)"
 VIVADO_SETTINGS="$HOME/tools/Xilinx/2026.1/Vivado/settings64.sh"
@@ -19,7 +22,7 @@ source "$VIVADO_SETTINGS" >/dev/null
 W="$(mktemp -d -t argus_spectrum_timing.XXXXXX)"
 echo "work dir: $W"
 ( cd "$W" && vivado -mode batch -nojournal -log vivado.log \
-    -source "$LIBD/timing/argus_spectrum_timing.tcl" -tclargs "$LIBD" 16 >/dev/null 2>&1 ) \
+    -source "$LIBD/timing/argus_spectrum_timing.tcl" -tclargs "$LIBD" 16 "$TOP" >/dev/null 2>&1 ) \
   || { echo "VIVADO ERROR (see $W/vivado.log)"; exit 2; }
 val() { grep -m1 "^$1 " "$W/vivado.log" | awk '{print $2}'; }
 fail=0
@@ -41,6 +44,13 @@ row "BRAM36, all"                  "$bram" "> 0 (info)"         "$(lt 0 "${bram:
 row "BRAM36, window table"         "$bwin" "> 0 (not trimmed)"  "$(lt 0 "${bwin:-0}")"
 row "DSP48E2, all"                 "$dsp"  "> 0 (info)"         "$(lt 0 "${dsp:-0}")"
 row "DSP48E2, window"              "$dwin" "> 0 (not trimmed)"  "$(lt 0 "${dwin:-0}")"
+if [ "$TOP" = argus_spectrum ]; then
+  bbuf=$(val RESULT_BRAM36_BUFFER); bfifo=$(val RESULT_BRAM36_FIFOS)
+  row "BRAM36, capture buffer"     "$bbuf" "128 (64K x 72)"       "$([ "$bbuf" = 128.0 ] && echo 1 || echo 0)"
+  row "BRAM36, CH0 and stamp FIFOs" "$bfifo" "> 0 (info)"          "$(lt 0 "${bfifo:-0}")"
+  crit=$(val RESULT_CDC_CRITICAL)
+  row "CDC, critical (report_cdc)"  "$crit" "0"                  "$([ "$crit" = 0 ] && echo 1 || echo 0)"
+fi
 echo "LUT cells: $(val RESULT_LUT_CELLS) (a LUT6_2 counts twice; util.rpt has CLB LUTs)"
 echo
 [ "$fail" = 0 ] && echo "RESULT: PASS" || echo "RESULT: FAIL"

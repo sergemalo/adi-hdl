@@ -11,7 +11,14 @@ samples are rounded as specified (half up, to 16 bits) and the spectrum is a
 float64 FFT. Checks:
 
   win      the core's input equals the oracle's windowed samples, bit for bit
-  packets  one packet per frame, 16 + N words, every header and trailer field
+  packets  16 + N words per packet, every header and trailer field (flags 0,
+           duration 0x00D00000 + sequence). The stream is cut at each fall
+           of xfer_req (xfer.txt): a packet cut by a fall is discarded, as
+           the DMA's block in flight is; after each rise the stream must
+           start on a packet header. A frame not sent must show in the next
+           packet's packets_dropped. Without xfer_req falls, all 8 frames
+           must be sent; with them (rung S4), at least one packet must be
+           dropped at its start and one cut, or the run proves nothing
   status   the trailer's exponent equals the core's status channel
   bias     the mean error over a frame's bins is below BIAS_LSB output LSB
            (2^exponent): truncation in the core gives about -0.9
@@ -120,34 +127,77 @@ def check(log2n, d):
         report("win", not len(bad), "%d of %d windowed samples differ%s"
                % (len(bad), len(want), "" if not len(bad) else " (first at %d)" % bad[0]))
 
-    # packets
+    # packets, cut into DMA segments at each xfer_req edge
     out = read_hex(d + "/out.hex")
-    problems = []
-    if len(out) != FRAMES * pw:
-        problems.append("%d words, expected %d" % (len(out), FRAMES * pw))
-    packets = [out[i * pw:(i + 1) * pw] for i in range(min(FRAMES, len(out) // pw))]
-    exps = []
-    for f, p in enumerate(packets):
+    events = []
+    try:
+        with open(d + "/xfer.txt") as f:
+            events = [(l.split()[0], int(l.split()[1])) for l in f if l.strip()]
+    except FileNotFoundError:
+        pass
+    problems, got = [], {}          # got: frame -> packet words
+    bounds = [0] + [w for _, w in events] + [len(out)]
+    kinds = ["R"] + [e for e, _ in events]
+    cut = 0
+    for seg in range(len(bounds) - 1):
+        a, b = bounds[seg], bounds[seg + 1]
+        if kinds[seg] == "F":
+            if a != b:
+                problems.append("%d words while xfer_req was low" % (b - a))
+            continue
+        w = out[a:b]
+        npk, rest = divmod(len(w), pw)
+        if rest:
+            if seg + 1 < len(kinds) and kinds[seg + 1] == "F":
+                cut += 1            # the block in flight: discarded
+            else:
+                problems.append("segment at word %d: %d words, not whole packets" % (a, len(w)))
+        for q in range(npk + (1 if rest else 0)):
+            pk = w[q * pw:(q + 1) * pw]
+            if pk[0] != SYNC:
+                problems.append("word %d: 0x%08X where a packet header must start" % (a + q * pw, pk[0]))
+                break
+            if q < npk:
+                f = int(pk[2]) - 100
+                if not 0 <= f < FRAMES or f in got or (got and f < max(got)):
+                    problems.append("word %d: sequence %d out of order" % (a + q * pw, pk[2]))
+                    break
+                got[f] = pk
+    dropped_before = 0
+    for f in range(FRAMES):
+        if f not in got:
+            dropped_before += 1
+            continue
+        p = got[f]
         h, t = p[:8], p[8 + n:]
-        want_h = [SYNC, 1 | (f & 1) << 8 | (f >> 1 & 3) << 9 | log2n << 11, 100 + f, 0,
+        want_h = [SYNC, 1 | (f & 1) << 8 | (f >> 1 & 3) << 9 | log2n << 11, 100 + f, dropped_before,
                   (2**32 + f * 458752) & 0xFFFFFFFF, (2**32 + f * 458752) >> 32, 3 * f, 0]
-        for i, (got, exp) in enumerate(zip(h, want_h)):
-            if got != exp:
-                problems.append("packet %d header word %d: 0x%08X, expected 0x%08X" % (f, i, got, exp))
-        if t[0] != SEND or t[2] != 100 + f or t[1] > 31 or any(t[3:]):
+        for i, (gv, exp) in enumerate(zip(h, want_h)):
+            if gv != exp:
+                problems.append("packet %d header word %d: 0x%08X, expected 0x%08X" % (f, i, gv, exp))
+        if t[0] != SEND or t[2] != 100 + f or t[1] > 31 or t[3] != 0xD00000 + 100 + f or any(t[4:]):
             problems.append("packet %d trailer %s" % (f, " ".join("%08X" % v for v in t)))
-        exps.append(int(t[1]))
-    report("packets", not problems, "; ".join(problems[:3]) or "%d packets, every field as expected" % len(packets))
+    sent = sorted(got)
+    if not events and len(sent) != FRAMES:
+        problems.append("%d packets, expected %d" % (len(sent), FRAMES))
+    at_start = FRAMES - len(sent) - cut
+    if events and not problems and (cut == 0 or at_start == 0):
+        problems.append("coverage: %d dropped at start, %d cut: need both" % (at_start, cut))
+    report("packets", not problems, "; ".join(problems[:3]) or
+           "%d packets, every field as expected%s" % (len(sent), "" if not events else
+           "; %d dropped at start, %d cut, counted" % (at_start, cut)))
 
-    # status: the core's own exponent
-    st = read_hex(d + "/status.hex")
-    ok = len(st) == FRAMES and [int(v) & 0x1F for v in st] == exps
-    report("status", ok, "trailer exponents %s, status channel %s" % (exps, [int(v) & 0x1F for v in st]))
+    # status: the core's own exponent, for every frame
+    st = [int(v) & 0x1F for v in read_hex(d + "/status.hex")]
+    exps = {f: int(got[f][9 + n]) for f in sent}
+    ok = len(st) == FRAMES and all(st[f] == exps[f] for f in sent)
+    report("status", ok, "trailer exponents %s, status channel %s" % ([exps[f] for f in sent], st))
 
     # bins against the float64 oracle
     fs_bin = 32767 * n / 2
     bias_problems, problems, worst, worst_bias, weak80 = [], [], -999.0, 0.0, None
-    for f, p in enumerate(packets):
+    for f in sent:
+        p = got[f]
         lsb = 2.0 ** exps[f]
         hw = unpack(p[8:8 + n]) * lsb
         ref = np.fft.fft(xw[f])
