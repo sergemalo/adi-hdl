@@ -27,10 +27,12 @@ Checks:
   ticks     TICKS RX sets and TICKS TX sets, ticks_missed 0. clk_stop: one
             tick missed or more, sets + missed = TICKS
   duration  one duration per set, within [(N-1) Ts, (N+1) Ts + 64 + 8 l_clk]
-            clocks (Ts: clocks per sample). clk_stop: exactly one set above
+            clocks (Ts: clocks per sample, from the bench's l_clk period
+            rounded to 1 ps per half period). clk_stop: exactly one set above
 Exit 0 if all hold (RESULT: PASS), 1 otherwise (RESULT: FAIL).
 """
 
+import math
 import sys
 
 import numpy as np
@@ -181,9 +183,13 @@ def check(d):
         ok = missed == 0 and n_rx == p["TICKS"] and n_tx == p["TICKS"]
     report("ticks", ok, "%d RX sets, %d TX sets, ticks_missed %d, %d ticks" % (n_rx, n_tx, missed, p["TICKS"]))
 
-    # duration
-    ts = 4 * p["LCLK_PS"] / 1000.0 / CLK_NS
-    lo, hi = (n - 1) * ts, (n + 1) * ts + 64 + 8 * p["LCLK_PS"] / 1000.0 / CLK_NS
+    # duration. The bench's l_clk half period is rounded to its 1 ps
+    # precision, half away from zero as Verilog does (4.069 ns runs at
+    # 4.070): over 64K samples the difference is 65 clocks, so the window
+    # uses the period the bench really runs.
+    lclk_ns = 2 * math.floor(p["LCLK_PS"] / 2 + 0.5) / 1000.0
+    ts = 4 * lclk_ns / CLK_NS
+    lo, hi = (n - 1) * ts, (n + 1) * ts + 64 + 8 * lclk_ns / CLK_NS
     durs = [s[2] for s in sets]
     long_ = [x for x in durs if x > hi]
     ok_range = all(lo <= x <= hi for x in durs if x <= hi)
