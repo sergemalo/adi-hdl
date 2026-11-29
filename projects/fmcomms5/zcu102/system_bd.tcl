@@ -55,7 +55,10 @@ ad_ip_parameter axi_sysid_0 CONFIG.ROM_ADDR_BITS 9
 ad_ip_parameter rom_sys_0 CONFIG.PATH_TO_FILE "$mem_init_sys_file_path/mem_init_sys.txt"
 ad_ip_parameter rom_sys_0 CONFIG.ROM_ADDR_BITS 9
 
-sysid_gen_sys_init_file
+# RnP: the custom string names what the bitstream adds, so RnP's tools can
+# tell it before reading a register that only it has (ARGUS-93: the spectrum
+# block's status at 0x7C460000).
+sysid_gen_sys_init_file "rnp:spectrum-status"
 
 ad_ip_parameter axi_ad9361_0 CONFIG.ADC_INIT_DELAY 8
 ad_ip_parameter axi_ad9361_0 CONFIG.DELAY_REFCLK_FREQUENCY 500
@@ -119,3 +122,7 @@ ad_connect spectrum_dma/s_axis_xfer_req argus_spectrum/xfer_req
 ad_cpu_interconnect 0x7C440000 spectrum_dma
 ad_mem_hpc1_interconnect $sys_dma_clk spectrum_dma/m_dest_axi
 ad_cpu_interrupt ps-11 mb-11 spectrum_dma/irq
+
+# The block's read-only status (spec 3.7): AXI-Lite on the CPU interconnect,
+# 128 KB after spectrum_dma as the DMAs are spaced.
+ad_cpu_interconnect 0x7C460000 argus_spectrum
