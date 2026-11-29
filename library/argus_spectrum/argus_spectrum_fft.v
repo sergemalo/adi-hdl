@@ -23,6 +23,12 @@
 // packets_dropped counts it. No control register: the core's configuration
 // (forward transform) is written once after reset by this module.
 //
+// The core is reset with the block (aresetn = ~rst), and its configuration
+// is offered only outside reset. The core's configuration channel holds 16
+// entries (xsim, 2026-11-29): offered on every clock of a reset longer than
+// 16 clocks, it filled, s_axis_config_tready stayed low, cfg_done never rose
+// and the block took no sample (the board, ARGUS-93 K1, 2026-11-29).
+//
 // Fault hooks for the negative controls of the xsim ladder only (never
 // defined in a build): ARGUS_SPECTRUM_FAULT_NO_WINDOW (window = 1.0),
 // ARGUS_SPECTRUM_FAULT_WIN_SHIFT (window index off by one sample),
@@ -30,7 +36,9 @@
 // ARGUS_SPECTRUM_FAULT_SEQ_REPEAT (header sequence with bit 0 cleared, so
 // odd sequences repeat the even ones before them),
 // ARGUS_SPECTRUM_FAULT_NO_DROP_RULE (xfer_req ignored: packets wait for
-// m_ready instead of being dropped).
+// m_ready instead of being dropped), ARGUS_SPECTRUM_FAULT_CFG_IN_RESET (the
+// configuration offered during reset and the core never reset, as built
+// before 2026-11-29: a reset longer than 16 clocks blocks the core).
 // ***************************************************************************
 
 `timescale 1ns/100ps
@@ -74,10 +82,17 @@ module argus_spectrum_fft #(
   // ---------------------------------------------------------------- config
   reg cfg_done;
   wire cfg_ready;
+`ifdef ARGUS_SPECTRUM_FAULT_CFG_IN_RESET
+  wire cfg_valid = ~cfg_done;
+  wire core_resetn = 1'b1;
+`else
+  wire cfg_valid = ~cfg_done & ~rst;
+  wire core_resetn = ~rst;
+`endif
   always @(posedge clk) begin
     if (rst)
       cfg_done <= 1'b0;
-    else if (cfg_ready)
+    else if (cfg_valid & cfg_ready)
       cfg_done <= 1'b1;
   end
 
@@ -215,8 +230,9 @@ module argus_spectrum_fft #(
 
   argus_spectrum_xfft i_xfft (
     .aclk                       (clk),
+    .aresetn                    (core_resetn),
     .s_axis_config_tdata        (8'h01),        // FWD_INV = 1: forward
-    .s_axis_config_tvalid       (~cfg_done),
+    .s_axis_config_tvalid       (cfg_valid),
     .s_axis_config_tready       (cfg_ready),
     .s_axis_data_tdata          (y4),
     .s_axis_data_tvalid         (v4),

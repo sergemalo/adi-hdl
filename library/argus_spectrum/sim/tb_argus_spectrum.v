@@ -322,7 +322,9 @@ module tb_argus_spectrum;
   endtask
 
   initial begin
-    repeat (10) @(posedge clk);
+    // as long as the board's reset (proc_sys_reset holds it far longer than
+    // 16 clocks: the FFT core's configuration FIFO, argus_spectrum_fft.v)
+    repeat (100) @(posedge clk);
     rst <= 1'b0;
     wait (cycles >= (`TICKS + 1) * TICK - 1000);   // every set done, the next tick not yet
     status_dump;                                   // about 450 clocks

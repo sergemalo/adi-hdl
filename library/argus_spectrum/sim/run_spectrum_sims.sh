@@ -133,6 +133,7 @@ trow neg_tx_low_bits   1k 10 4069.0   0    100000 3     normal   FAIL "ARGUS_SPE
 trow neg_dma_stall     1k 10 4069.0   0    100000 4     normal   FAIL "STALL"                            ticks
 trow neg_ch0_ovf       1k 10 4069.0   0    100000 3     normal   FAIL "ARGUS_SPECTRUM_FAULT_CH0_STALL"   flags
 trow neg_status        1k 10 4069.0   0    100000 3     normal   FAIL "ARGUS_SPECTRUM_FAULT_STATUS"      status
+trow neg_cfg_in_reset  1k 10 4069.0   0    100000 3     normal   FAIL "ARGUS_SPECTRUM_FAULT_CFG_IN_RESET" packets
 trow t_fast_off0       1k 10 4069.0   0    100000 3     normal   PASS ""
 trow t_fast_off2       1k 10 4069.0   2    100000 3     normal   PASS ""
 trow t_slow_off1       1k 10 81380.2  1    300000 2     normal   PASS ""

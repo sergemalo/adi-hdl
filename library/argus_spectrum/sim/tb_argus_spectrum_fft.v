@@ -130,7 +130,8 @@ module tb_argus_spectrum_fft;
   end
 
   initial begin
-    repeat (10) @(posedge clk);
+    // longer than 16 clocks, as on the board (argus_spectrum_fft.v, the configuration)
+    repeat (100) @(posedge clk);
     rst = 1'b0;
     // until every frame is in and out (sent or dropped)
     while (!(idx == F * N && idle && dut.v0 == 1'b0) && cycles < F * (40 * N + 20000)) begin

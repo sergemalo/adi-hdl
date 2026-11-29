@@ -3,7 +3,8 @@
 # project with $log2n set (16 in the build; 10 for the fast simulations).
 # Convergent rounding: truncation biases every bin by about -0.9 LSB, which
 # piles up next to DC (xsim, 2026-11-26). $xfft_rounding overrides it for
-# the negative control only.
+# the negative control only. aresetn: the core is reset with the block
+# (argus_spectrum_fft.v, the configuration).
 if {![info exists xfft_ip_dir]} { set xfft_ip_dir {} }
 if {![info exists xfft_rounding]} { set xfft_rounding convergent_rounding }
 create_ip -name xfft -vendor xilinx.com -library ip -version 9.1 -module_name argus_spectrum_xfft {*}$xfft_ip_dir
@@ -17,4 +18,5 @@ set_property -dict [list \
   CONFIG.output_ordering {natural_order} \
   CONFIG.throttle_scheme {nonrealtime} \
   CONFIG.target_clock_frequency {250} \
+  CONFIG.aresetn {true} \
 ] [get_ips argus_spectrum_xfft]

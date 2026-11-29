@@ -146,6 +146,8 @@ def check(d):
         this = (side, stamp, int(t[3]))
         if by_set.setdefault(k // 4, this) != this:
             problems.append("packet %d: stamp or duration differs within its set" % i)
+    if npk == 0:
+        problems.append("no packet")
     if not gap and npk % 8:
         problems.append("%d packets: not whole RX and TX sets" % npk)
     if gap and dropped == 0:
