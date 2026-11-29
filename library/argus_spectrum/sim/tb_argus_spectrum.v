@@ -25,6 +25,10 @@
 // from clock GAP_FROM to GAP_TO, when it submits none (a reader that falls
 // behind). The memory accepts 7 cycles in 8 at random; out.hex is what it
 // is written, in address order. axi_dmac's clocks: s_axi 100 MHz.
+//
+// Status (spec 3.7): 1000 clocks before the end, the block's status
+// registers are read over AXI-Lite (100 MHz) into status.txt, one line per word: address, value and
+// the bench's own count of the same thing at that moment (-1 if none).
 `timescale 1ns/1ps
 
 module tb_argus_spectrum;
@@ -81,7 +85,17 @@ module tb_argus_spectrum;
   wire [31:0] tx0 = va ? lane(4, ga_tx) : junk, tx1 = va ? lane(5, ga_tx) : ~junk;
   wire [31:0] tx2 = vb ? lane(6, gb_tx) : junk, tx3 = vb ? lane(7, gb_tx) : ~junk;
 
+  integer n_lclk = 0;                    // the bench's l_clk edges
+  always @(posedge lclk) n_lclk <= n_lclk + 1;
+
   // ------------------------------------------------------------------ DUT
+  // status master (used at the end)
+  reg a_clk = 1'b0;
+  always #5.0 a_clk = ~a_clk;            // 100 MHz
+  reg  [15:0] a_araddr = 16'd0;
+  reg         a_arvalid = 1'b0, a_awvalid = 1'b0, a_wvalid = 1'b0;
+  wire        a_arready, a_rvalid;
+  wire [31:0] a_rdata;
   wire       m_ready, xfer_req;
 `ifndef DMAC
   reg m_ready_r = 1'b1;
@@ -114,7 +128,14 @@ module tb_argus_spectrum;
     .dac_valid_b(vb), .dac_data_b_i0(tx2[15:0]), .dac_data_b_q0(tx2[31:16]),
     .dac_data_b_i1(tx3[15:0]), .dac_data_b_q1(tx3[31:16]),
     .xfer_req(xfer_req), .m_axis_valid(m_valid), .m_axis_ready(m_ready), .m_axis_data(m_data),
-    .packets_dropped(packets_dropped), .fft_error(fft_error), .ticks_missed(ticks_missed));
+    .packets_dropped(packets_dropped), .fft_error(fft_error), .ticks_missed(ticks_missed),
+    .s_axi_aclk(a_clk), .s_axi_aresetn(!rst),
+    .s_axi_awvalid(a_awvalid), .s_axi_awaddr(16'd0), .s_axi_awprot(3'd0), .s_axi_awready(),
+    .s_axi_wvalid(a_wvalid), .s_axi_wdata(32'd0), .s_axi_wstrb(4'hf), .s_axi_wready(),
+    .s_axi_bvalid(), .s_axi_bresp(), .s_axi_bready(1'b1),
+    .s_axi_arvalid(a_arvalid), .s_axi_araddr(a_araddr), .s_axi_arprot(3'd0),
+    .s_axi_arready(a_arready), .s_axi_rvalid(a_rvalid), .s_axi_rresp(), .s_axi_rdata(a_rdata),
+    .s_axi_rready(1'b1));
 
   // --------------------------------------------------------------- record
   integer fo, fw, fp, words = 0, sent = 0;
@@ -271,9 +292,40 @@ module tb_argus_spectrum;
   end
 `endif
 
+  // ------------------------------------------------- status, over AXI-Lite
+  task srd(input [13:0] word, output [31:0] d);
+    begin
+      @(posedge a_clk);
+      a_araddr <= {word, 2'b00}; a_arvalid <= 1'b1;
+      @(posedge a_clk); while (!a_arready) @(posedge a_clk);
+      a_arvalid <= 1'b0;
+      while (!a_rvalid) @(posedge a_clk);
+      d = a_rdata;
+    end
+  endtask
+  integer fs_, wi;
+  reg [31:0] sv;
+  task status_dump;
+    begin
+      fs_ = $fopen("status.txt", "w");
+      for (wi = 0; wi < 48; wi = wi + 1) begin
+        if (wi == 0 || wi == 3 || (wi >= 16 && wi < 31) || (wi >= 32 && wi < 41)) begin
+          srd(wi, sv);
+          $fdisplay(fs_, "%0d %0d %0d", wi, sv,
+                    wi == 18 ? cycles : wi == 33 ? n_lclk : wi == 34 ? ga_rx : wi == 35 ? ga_tx :
+                    wi == 36 ? gb_rx : wi == 37 ? gb_tx : -1);
+        end
+      end
+      $fdisplay(fs_, "sent %0d", sent);
+      $fclose(fs_);
+    end
+  endtask
+
   initial begin
     repeat (10) @(posedge clk);
     rst <= 1'b0;
+    wait (cycles >= (`TICKS + 1) * TICK - 1000);   // every set done, the next tick not yet
+    status_dump;                                   // about 450 clocks
     wait (cycles >= (`TICKS + 1) * TICK - 10);
     @(posedge clk);
     $fclose(fo); $fclose(fw); $fclose(fp);

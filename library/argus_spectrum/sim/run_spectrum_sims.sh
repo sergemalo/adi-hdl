@@ -5,6 +5,7 @@
 #   S3, S5:    argus_spectrum (capture, timer, sequencer, FFT block), bench
 #              tb_argus_spectrum.v, check top_sim.py
 #   S6:        the same with the real axi_dmac and a memory (DMAC)
+#   status:    every top row also reads the status registers (spec 3.7)
 # Each row: a build, then the independent numpy check; the expected verdict;
 # the verdict; for a negative control, the check that must fail.
 #
@@ -91,7 +92,7 @@ trow() {    # trow NAME IP LOG2N LCLK_PS OFFB TICK_CYCLES TICKS MODE EXPECT DEFI
   for x in $defs; do case "$x" in *=*) echo "$x" >>"$d/params.txt" ;; esac; done
   local dmac=()
   case " $defs " in *" DMAC "*)
-    dmac=("$LIB"/axi_dmac/*.v "$LIB/common/up_axi.v" "$LIB/common/ad_mem_asym.v" "$LIB/util_cdc/sync_data.v") ;;
+    dmac=("$LIB"/axi_dmac/*.v "$LIB/common/ad_mem_asym.v") ;;
   esac
   ( cd "$SIM" && "$PY" -B top_sim.py gen "$d" )
   # shellcheck disable=SC2046
@@ -99,6 +100,7 @@ trow() {    # trow NAME IP LOG2N LCLK_PS OFFB TICK_CYCLES TICKS MODE EXPECT DEFI
          && xvlog -d LOG2N="$l" -d WIN_FILE="\"$LIBD/hann_q$l.mem\"" -d M="$m" -d LCLK_PS="$lclk" \
               -d OFFB="$offb" -d TICK_CYCLES="$tick" -d TICKS="$ticks" "${def_args[@]}" \
               "$LIB/util_cdc/sync_bits.v" "$LIB/util_cdc/sync_event.v" "$LIB/util_cdc/sync_gray.v" \
+              "$LIB/util_cdc/sync_data.v" "$LIB/common/up_axi.v" "$LIBD/argus_spectrum_status.v" \
               "$LIB/common/ad_mem.v" "$LIB/util_axis_fifo/util_axis_fifo_address_generator.v" \
               "$LIB/util_axis_fifo/util_axis_fifo.v" \
               "$LIBD/argus_spectrum_capture.v" "$LIBD/argus_spectrum_fft.v" "$LIBD/argus_spectrum.v" \
@@ -130,6 +132,7 @@ trow neg_stamp_off     1k 10 4069.0   0    100000 3     normal   FAIL "ARGUS_SPE
 trow neg_tx_low_bits   1k 10 4069.0   0    100000 3     normal   FAIL "ARGUS_SPECTRUM_FAULT_TX_LOW_BITS" win
 trow neg_dma_stall     1k 10 4069.0   0    100000 4     normal   FAIL "STALL"                            ticks
 trow neg_ch0_ovf       1k 10 4069.0   0    100000 3     normal   FAIL "ARGUS_SPECTRUM_FAULT_CH0_STALL"   flags
+trow neg_status        1k 10 4069.0   0    100000 3     normal   FAIL "ARGUS_SPECTRUM_FAULT_STATUS"      status
 trow t_fast_off0       1k 10 4069.0   0    100000 3     normal   PASS ""
 trow t_fast_off2       1k 10 4069.0   2    100000 3     normal   PASS ""
 trow t_slow_off1       1k 10 81380.2  1    300000 2     normal   PASS ""

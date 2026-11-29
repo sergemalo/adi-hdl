@@ -35,6 +35,15 @@ Checks:
   duration  one duration per set, within [(N-1) Ts, (N+1) Ts + 64 + 8 l_clk]
             clocks (Ts: clocks per sample, from the bench's l_clk period
             rounded to 1 ps per half period). clk_stop: exactly one set above
+  status    the status registers read at the end (status.txt), against the
+            bench and the packets: version and magic; ticks; ticks_missed and
+            packets_dropped as the ports; starts issued = start events
+            received = captures begun = done events issued = received =
+            sets (seq_rx + seq_tx, seq_rx = seq_tx = ticks - missed); frames
+            into the core = out of it = 4 x sets = packets sent + dropped;
+            packets sent = whole packets in out.hex; everything idle; the
+            cycle, strobe and chip B valid counters within a few clocks of
+            the bench's (the snapshot crosses two clocks)
 Exit 0 if all hold (RESULT: PASS), 1 otherwise (RESULT: FAIL).
 """
 
@@ -213,6 +222,49 @@ def check(d):
     ok_range = all(lo <= x <= hi for x in durs if x <= hi)
     ok = ok_range and (len(long_) == 1 if clk_stop else not long_) and durs != []
     report("duration", ok, "durations %s clocks, window [%.0f, %.0f]" % (durs, lo, hi))
+
+    # status
+    st, sent = {}, None
+    try:
+        for line in open(d + "/status.txt"):
+            f = line.split()
+            if f[0] == "sent":
+                sent = int(f[1])
+            else:
+                st[int(f[0])] = (int(f[1]), int(f[2]))
+    except (OSError, ValueError, IndexError):
+        st = {}
+    sp_ = []
+    if not st:
+        sp_.append("no status.txt")
+    else:
+        v = lambda w: st.get(w, (None, None))[0]
+        dropped_port = int(tb.split("packets_dropped")[1].split(",")[0]) if tb else -1
+        sets_done = v(0x17) + v(0x18)
+        want = [("version", v(0x00), 0x00010000), ("magic", v(0x03), 0x53505354),
+                ("ticks", v(0x13), p["TICKS"]), ("ticks_missed", v(0x14), missed),
+                ("packets_dropped", v(0x19), dropped_port),
+                ("seq_rx", v(0x17), p["TICKS"] - max(missed, 0)), ("seq_tx", v(0x18), v(0x17)),
+                ("starts issued", v(0x15), sets_done), ("starts received", v(0x26), sets_done),
+                ("captures begun", v(0x28), sets_done), ("dones issued", v(0x27), sets_done),
+                ("dones received", v(0x16), sets_done),
+                ("frames in", v(0x1B), 4 * sets_done), ("frames out", v(0x1C), 4 * sets_done),
+                ("sent + dropped", v(0x1A) + v(0x19), v(0x1C)), ("packets sent", v(0x1A), npk),
+                ("sequencer", v(0x10) & 7, 0), ("fft_idle", v(0x10) >> 19 & 1, 1),
+                ("packetizer", v(0x11) & 7, 0), ("armed, active", v(0x20) & 3, 0)]
+        for name, got, exp in want:
+            if got != exp:
+                sp_.append("%s %s, expected %s" % (name, got, exp))
+        if sent is not None and "BLOCK_WORDS" not in p and sent != pw * npk:
+            sp_.append("bench words %d, %d packets" % (sent, npk))
+        for w, name, tol in ((0x12, "clk cycles", 200), (0x21, "l_clk cycles", 64),
+                             (0x22, "RX strobes", 16), (0x23, "TX strobes", 16),
+                             (0x24, "chip B RX valids", 16), (0x25, "chip B TX valids", 16)):
+            got, ref = st.get(w, (None, None))
+            if got is None or not 0 <= ref - got <= tol:
+                sp_.append("%s %s, bench %s" % (name, got, ref))
+    report("status", not sp_, "; ".join(sp_[:4]) or
+           "%d words: counts as the bench's and the packets'" % len(st))
 
     # info: the timeline
     try:

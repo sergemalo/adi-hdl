@@ -9,6 +9,9 @@
 #
 # The constraints (argus_spectrum_constr.xdc) are processed late: they take
 # the clocks' periods from the clocks the design defines on clk and l_clk.
+#
+# s_axi: the read-only status (argus_spectrum_status.v), inferred by
+# adi_ip_properties as on ADI's cores.
 
 source ../../scripts/adi_env.tcl
 source $ad_hdl_dir/library/scripts/adi_ip_xilinx.tcl
@@ -20,13 +23,15 @@ source argus_spectrum_xfft_ip.tcl
 generate_target {all} [get_files argus_spectrum.srcs/sources_1/ip/argus_spectrum_xfft/argus_spectrum_xfft.xci]
 
 adi_ip_files argus_spectrum [list \
+  "$ad_hdl_dir/library/common/up_axi.v" \
+  "argus_spectrum_status.v" \
   "argus_spectrum_capture.v" \
   "argus_spectrum_fft.v" \
   "argus_spectrum.v" \
   "hann_q16.mem" \
   "argus_spectrum_constr.xdc" ]
 
-adi_ip_properties_lite argus_spectrum
+adi_ip_properties argus_spectrum
 
 adi_ip_add_core_dependencies [list \
   analog.com:$VIVADO_IP_LIBRARY:util_axis_fifo:1.0 \

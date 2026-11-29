@@ -61,7 +61,8 @@ module argus_spectrum_fft #(
 
   output reg [31:0] packets_dropped,
   output reg        fft_error,
-  output            idle
+  output            idle,
+  output [32*4-1:0] dbg                // for argus_spectrum_status
 );
 
   localparam N = 1 << LOG2N;
@@ -372,5 +373,21 @@ module argus_spectrum_fft #(
       endcase
     end
   end
+
+  // status: state, packets sent whole, frames into and out of the core
+  reg [31:0] n_sent, n_in, n_out;
+  always @(posedge clk) begin
+    if (rst) begin
+      n_sent <= 32'd0;
+      n_in <= 32'd0;
+      n_out <= 32'd0;
+    end else begin
+      if (state == S_TRL && xr && m_ready && dur_ok && k == 3'd7) n_sent <= n_sent + 1'b1;
+      if (meta_push) n_in <= n_in + 1'b1;
+      if (f_beat && f_last) n_out <= n_out + 1'b1;
+    end
+  end
+  assign dbg = {n_out, n_in, n_sent,
+                {20'd0, k, exp_seen, fft_s_ready, f_valid, cfg_done, meta_count, state}};
 
 endmodule

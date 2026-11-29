@@ -4,9 +4,11 @@
 
 LIBRARY_NAME := argus_spectrum
 
+GENERIC_DEPS += ../common/up_axi.v
 GENERIC_DEPS += argus_spectrum.v
 GENERIC_DEPS += argus_spectrum_capture.v
 GENERIC_DEPS += argus_spectrum_fft.v
+GENERIC_DEPS += argus_spectrum_status.v
 GENERIC_DEPS += hann_q16.mem
 
 XILINX_DEPS += argus_spectrum_constr.xdc

@@ -19,6 +19,7 @@ synth_ip [get_ips argus_spectrum_xfft]
 read_verilog $L/argus_spectrum_fft.v
 if {$top eq "argus_spectrum"} {
   read_verilog [list $LIB/util_cdc/sync_bits.v $LIB/util_cdc/sync_event.v $LIB/util_cdc/sync_gray.v \
+    $LIB/util_cdc/sync_data.v $LIB/common/up_axi.v $L/argus_spectrum_status.v \
     $LIB/common/ad_mem.v $LIB/util_axis_fifo/util_axis_fifo_address_generator.v \
     $LIB/util_axis_fifo/util_axis_fifo.v $L/argus_spectrum_capture.v $L/argus_spectrum.v]
 }
@@ -27,6 +28,7 @@ synth_design -top $top -part $part -mode out_of_context \
 create_clock -name sys_250m_clk -period 4.000 [get_ports clk]
 if {$top eq "argus_spectrum"} {
   create_clock -name l_clk -period 4.069 [get_ports l_clk]
+  create_clock -name s_axi_aclk -period 10.000 [get_ports s_axi_aclk] ;# sys_cpu_clk
   read_xdc $L/argus_spectrum_constr.xdc
 }
 opt_design

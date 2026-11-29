@@ -36,7 +36,8 @@
 // ARGUS_SPECTRUM_FAULT_CH_LATE (CH3 one sample late),
 // ARGUS_SPECTRUM_FAULT_SIDE_SWAP (each side captures the other side's data),
 // ARGUS_SPECTRUM_FAULT_STAMP_OFF (stamp one strobe late),
-// ARGUS_SPECTRUM_FAULT_TX_LOW_BITS (TX takes dac_data[11:0]).
+// ARGUS_SPECTRUM_FAULT_TX_LOW_BITS (TX takes dac_data[11:0]),
+// ARGUS_SPECTRUM_FAULT_STATUS (the status counts only RX start events).
 // ***************************************************************************
 
 `timescale 1ns/100ps
@@ -67,7 +68,8 @@ module argus_spectrum_capture #(
   output     [63:0] stamp_data,
   input  [LOG2N-1:0] rd_addr,
   output reg [71:0] rd_data,           // {CH3, CH2, CH1}, each {Q, I}
-  output            ovf
+  output            ovf,
+  output [32*9-1:0] dbg_l              // l_clk side, for argus_spectrum_status
 );
 
   localparam N = 1 << LOG2N;
@@ -243,6 +245,26 @@ module argus_spectrum_capture #(
 
   sync_event #(.NUM_OF_EVENTS(1), .ASYNC_CLK(1)) i_done_sync (
     .in_clk(l_clk), .in_event(done_l), .out_clk(clk), .out_event(done));
+
+  // status (l_clk side): counters from the FPGA's configuration, never reset
+  reg [31:0] n_lclk = 32'd0, n_vb_rx = 32'd0, n_vb_tx = 32'd0;
+  reg [31:0] n_starts = 32'd0, n_dones = 32'd0, n_first = 32'd0;
+  always @(posedge l_clk) begin
+    n_lclk <= n_lclk + 1'b1;
+    if (adc_valid_b) n_vb_rx <= n_vb_rx + 1'b1;
+    if (dac_valid_b) n_vb_tx <= n_vb_tx + 1'b1;
+`ifdef ARGUS_SPECTRUM_FAULT_STATUS
+    if (st_rx_l) n_starts <= n_starts + 1'b1;          // TX starts not counted
+`else
+    if (st_rx_l | st_tx_l) n_starts <= n_starts + 1'b1;
+`endif
+    if (done_l) n_dones <= n_dones + 1'b1;
+    if (first) n_first <= n_first + 1'b1;
+  end
+  wire [16:0] wcnt17 = wcnt;           // LOG2N <= 16
+  wire [31:0] l_state = {9'd0, wcnt17, ch0_s_ready, rst_l, ovf_l, side_l, active, armed};
+  assign dbg_l = {n_first, n_dones, n_starts, n_vb_tx, n_vb_rx,
+                  cnt_tx[31:0], cnt_rx[31:0], n_lclk, l_state};
 
   sync_bits #(.NUM_OF_BITS(1), .ASYNC_CLK(1)) i_ovf_sync (
     .in_bits(ovf_l), .out_resetn(~rst), .out_clk(clk), .out_bits(ovf));
