@@ -5,8 +5,8 @@ argus_spectrum (rungs S3 and S5). Needs numpy (the RnP venv).
     top_sim.py gen   DIR     # DIR/params.txt -> DIR/lanes.hex
     top_sim.py check DIR     # params.txt, lanes.hex, out.hex, win.hex, pend.txt, run.log
 
-params.txt: LOG2N, M, LCLK_PS, OFFB, TICK_CYCLES, TICKS, MODE (normal or
-clk_stop). The oracle rebuilds every packet from lanes.hex alone:
+params.txt: LOG2N, M, LCLK_PS, OFFB, TICK_CYCLES, TICKS, MODE (normal,
+clk_stop or gap). The oracle rebuilds every packet from lanes.hex alone:
 
   - lane sample g of RX is the bus word's [11:0] (sign-extended), of TX its
     [15:4]; both << 4 to 16 bits, as spec 3.1 says;
@@ -15,17 +15,23 @@ clk_stop). The oracle rebuilds every packet from lanes.hex alone:
     when chip B's valid comes after chip A's (OFFB > 0). That is
     util_wfifo's rule: chip A's strobe takes chip B's latest sample.
 
+A packet's place in the stream the block produced is its index in out.hex
+plus its header's packets_dropped (the packets dropped before it): from it
+come its side, channel and sequence number, and its FFT input in win.hex.
+
 Checks:
   packets   whole packets only; per tick an RX set then a TX set, each CH0 to
-            CH3; sequence +1 per set of each side; packets_dropped 0; one
-            stamp per set; trailer fields; reserved words 0
+            CH3; sequence +1 per set of each side; packets_dropped 0 (gap:
+            never decreasing, and above 0 at the end); one stamp per set;
+            trailer fields; reserved words 0
   win       the FFT core's input equals the oracle's windowed samples, bit
             for bit, for every packet
   bins      every bin's error below ERR_DB under the strongest bin, as in
             spectrum_sim.py
   flags     header word 7 is 0 (no FFT error, no CH0 FIFO overflow)
   ticks     TICKS RX sets and TICKS TX sets, ticks_missed 0. clk_stop: one
-            tick missed or more, sets + missed = TICKS
+            tick missed or more, sets + missed = TICKS. gap: the last packet
+            is the stream's 8 x TICKS-th, ticks_missed 0
   duration  one duration per set, within [(N-1) Ts, (N+1) Ts + 64 + 8 l_clk]
             clocks (Ts: clocks per sample, from the bench's l_clk period
             rounded to 1 ps per half period). clk_stop: exactly one set above
@@ -89,6 +95,7 @@ def check(d):
     log2n = p["LOG2N"]
     n, pw = 1 << log2n, (1 << log2n) + 16
     clk_stop = p.get("MODE") == "clk_stop"
+    gap = p.get("MODE") == "gap"
     lanes = lanes_12(p)
     w = window(log2n)
     results = []
@@ -105,39 +112,44 @@ def check(d):
     problems = []
     if rest:
         problems.append("%d words after the last whole packet" % rest)
-    seqs = [0, 0]
-    sets = []                     # (side, stamp, duration, first packet index)
+    pos = []                      # each packet's place in the block's stream
+    by_set = {}                   # set index: (side, stamp, duration)
+    dropped = 0
     for i, q in enumerate(pk):
         h, t = q[:8], q[8 + n:]
         side, ch = h[1] >> 8 & 1, h[1] >> 9 & 3
-        want_side = (i // 4) % 2
         if h[0] != SYNC or h[1] & 0xFF != 1 or h[1] >> 11 & 0x1F != log2n or h[1] >> 16:
             problems.append("packet %d: header 0x%08X 0x%08X" % (i, h[0], h[1]))
             break
-        if side != want_side or ch != i % 4:
-            problems.append("packet %d: side %d channel %d, expected %d and %d" % (i, side, ch, want_side, i % 4))
-        if h[2] != seqs[side]:
-            problems.append("packet %d: sequence %d, expected %d" % (i, h[2], seqs[side]))
-        if h[3] != 0:
-            problems.append("packet %d: packets_dropped %d" % (i, h[3]))
+        if h[3] < dropped or (h[3] != 0 and not gap):
+            problems.append("packet %d: packets_dropped %d (before: %d)" % (i, h[3], dropped))
+        dropped = int(h[3])
+        k = i + dropped
+        pos.append(k)
+        want_side, want_ch, want_seq = (k // 4) % 2, k % 4, k // 8
+        if side != want_side or ch != want_ch:
+            problems.append("packet %d: side %d channel %d, expected %d and %d" % (i, side, ch, want_side, want_ch))
+        if h[2] != want_seq:
+            problems.append("packet %d: sequence %d, expected %d" % (i, h[2], want_seq))
         stamp = int(h[4]) | int(h[5]) << 32
         if t[0] != SEND or t[1] > 31 or t[2] != h[2] or any(t[4:]):
             problems.append("packet %d: trailer %s" % (i, " ".join("%08X" % v for v in t)))
-        if ch == 0:
-            sets.append((side, stamp, int(t[3]), i))
-        elif sets and (stamp != sets[-1][1] or int(t[3]) != sets[-1][2]):
+        this = (side, stamp, int(t[3]))
+        if by_set.setdefault(k // 4, this) != this:
             problems.append("packet %d: stamp or duration differs within its set" % i)
-        if ch == 3:
-            seqs[side] += 1
-    if npk % 8:
+    if not gap and npk % 8:
         problems.append("%d packets: not whole RX and TX sets" % npk)
-    report("packets", not problems, "; ".join(problems[:3]) or "%d packets, %d sets, every field as expected" % (npk, len(sets)))
+    if gap and dropped == 0:
+        problems.append("no packet dropped: the gap dropped nothing")
+    sets = [by_set[k] for k in sorted(by_set)]
+    report("packets", not problems, "; ".join(problems[:3]) or
+           "%d packets, %d sets, every field as expected%s" % (npk, len(sets), ", %d dropped" % dropped if gap else ""))
 
     # win and bins: rebuild each packet's samples
     win = read_hex(d + "/win.hex")
     shift_b = 1 if p["OFFB"] > 0 else 0
     bad_win, bin_problems, worst = [], [], -999.0
-    for i, q in enumerate(pk):
+    for i, q in enumerate(pk[:len(pos)]):
         side, ch = int(q[1]) >> 8 & 1, int(q[1]) >> 9 & 3
         g0 = (int(q[4]) | int(q[5]) << 32) - (shift_b if ch >= 2 else 0)
         z = lanes[4 * side + ch]
@@ -146,11 +158,14 @@ def check(d):
             continue
         x = z[g0:g0 + n] * 16
         xw = windowed(x, w)
-        got = win[i * n:(i + 1) * n]
+        got = win[pos[i] * n:(pos[i] + 1) * n]
         want = pack(xw)
         if len(got) != n or np.any(got != want):
             nbad = n if len(got) != n else int(np.sum(got != want))
             bad_win.append("packet %d (side %d CH%d): %d of %d samples differ" % (i, side, ch, nbad, n))
+            continue
+        if int(q[9 + n]) > 31:        # not a trailer: the packets check says why
+            bin_problems.append("packet %d: no exponent where the trailer should be" % i)
             continue
         hw = unpack(q[8:8 + n]) * 2.0 ** int(q[9 + n])
         ref = np.fft.fft(xw)
@@ -177,11 +192,14 @@ def check(d):
     missed = int(tb.split("ticks_missed")[1].split(",")[0]) if tb else -1
     n_rx = sum(1 for s in sets if s[0] == 0)
     n_tx = sum(1 for s in sets if s[0] == 1)
-    if clk_stop:
+    if gap:
+        ok = missed == 0 and pos != [] and pos[-1] + 1 == 8 * p["TICKS"]
+    elif clk_stop:
         ok = missed >= 1 and n_rx + missed == p["TICKS"] and n_tx == n_rx
     else:
         ok = missed == 0 and n_rx == p["TICKS"] and n_tx == p["TICKS"]
-    report("ticks", ok, "%d RX sets, %d TX sets, ticks_missed %d, %d ticks" % (n_rx, n_tx, missed, p["TICKS"]))
+    report("ticks", ok, "%d RX sets, %d TX sets, ticks_missed %d, %d ticks%s" % (
+        n_rx, n_tx, missed, p["TICKS"], ", last packet at place %d" % pos[-1] if gap and pos else ""))
 
     # duration. The bench's l_clk half period is rounded to its 1 ps
     # precision, half away from zero as Verilog does (4.069 ns runs at

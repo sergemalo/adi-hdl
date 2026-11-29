@@ -4,10 +4,11 @@
 #              tb_argus_spectrum_fft.v, check spectrum_sim.py
 #   S3, S5:    argus_spectrum (capture, timer, sequencer, FFT block), bench
 #              tb_argus_spectrum.v, check top_sim.py
+#   S6:        the same with the real axi_dmac and a memory (DMAC)
 # Each row: a build, then the independent numpy check; the expected verdict;
 # the verdict; for a negative control, the check that must fail.
 #
-#   ./run_spectrum_sims.sh [--1k-only | --64k-only] [--fft-only | --top-only] [PYTHON]
+#   ./run_spectrum_sims.sh [--1k-only | --64k-only] [--fft-only | --top-only | --s6-only] [PYTHON]
 #     Vivado 2026.1; PYTHON with numpy, default ~/w/RnP/venv-3.13/bin/python.
 #     --1k-only skips the two 64K rows (about 45 minutes for the FFT block,
 #     a few hours end to end); --64k-only runs only them.
@@ -18,13 +19,14 @@ set -u
 cd "$(dirname "$0")"
 SIM="$PWD"
 LIBD="$(cd .. && pwd)"
-ONLY1K=0 ONLY64K=0 FFT=1 TOP=1
+ONLY1K=0 ONLY64K=0 FFT=1 TOP=1 S6=1
 while [ $# -gt 0 ] && [ "${1#--}" != "$1" ]; do
   case "$1" in
     --1k-only) ONLY1K=1 ;;
     --64k-only) ONLY64K=1 ;;
-    --fft-only) TOP=0 ;;
-    --top-only) FFT=0 ;;
+    --fft-only) TOP=0; S6=0 ;;
+    --top-only) FFT=0; S6=0 ;;
+    --s6-only) FFT=0; TOP=0; ONLY1K=1 ;;
     *) echo "unknown option $1"; exit 3 ;;
   esac
   shift
@@ -86,6 +88,11 @@ trow() {    # trow NAME IP LOG2N LCLK_PS OFFB TICK_CYCLES TICKS MODE EXPECT DEFI
   m=$(python3 -c "print(int(($ticks + 1) * $tick * 4000 / (4 * $lclk)) + 200)")
   printf "LOG2N=%s\nM=%s\nLCLK_PS=%s\nOFFB=%s\nTICK_CYCLES=%s\nTICKS=%s\nMODE=%s\n" \
     "$l" "$m" "$lclk" "$offb" "$tick" "$ticks" "$mode" >"$d/params.txt"
+  for x in $defs; do case "$x" in *=*) echo "$x" >>"$d/params.txt" ;; esac; done
+  local dmac=()
+  case " $defs " in *" DMAC "*)
+    dmac=("$LIB"/axi_dmac/*.v "$LIB/common/up_axi.v" "$LIB/common/ad_mem_asym.v" "$LIB/util_cdc/sync_data.v") ;;
+  esac
   ( cd "$SIM" && "$PY" -B top_sim.py gen "$d" )
   # shellcheck disable=SC2046
   if ! ( cd "$d" && xvhdl --relax "$W/ip$ipn/ip/argus_spectrum_xfft/sim/argus_spectrum_xfft.vhd" >xvhdl.log 2>&1 \
@@ -95,7 +102,7 @@ trow() {    # trow NAME IP LOG2N LCLK_PS OFFB TICK_CYCLES TICKS MODE EXPECT DEFI
               "$LIB/common/ad_mem.v" "$LIB/util_axis_fifo/util_axis_fifo_address_generator.v" \
               "$LIB/util_axis_fifo/util_axis_fifo.v" \
               "$LIBD/argus_spectrum_capture.v" "$LIBD/argus_spectrum_fft.v" "$LIBD/argus_spectrum.v" \
-              "$SIM/tb_argus_spectrum.v" >xvlog.log 2>&1 \
+              "${dmac[@]}" "$SIM/tb_argus_spectrum.v" >xvlog.log 2>&1 \
          && xelab --relax $(cat "$W/ip$ipn/libs") -L xil_defaultlib tb_argus_spectrum -s s >xelab.log 2>&1 \
          && xsim s -R >run.log 2>&1 ); then
     echo "BUILD ERROR $name (see $d)"; fail=1; return
@@ -127,6 +134,17 @@ trow t_fast_off0       1k 10 4069.0   0    100000 3     normal   PASS ""
 trow t_fast_off2       1k 10 4069.0   2    100000 3     normal   PASS ""
 trow t_slow_off1       1k 10 81380.2  1    300000 2     normal   PASS ""
 trow t_clk_stop        1k 10 4069.0   1    100000 4     clk_stop PASS "CLK_STOP"
+fi
+if [ "$S6" = 1 ]; then
+# S6: the real axi_dmac. One set is 4 x 1040 words (4160); 1920 words is not
+# a whole number of packets. gap: the driver submits nothing from clock
+# 100,000 to 250,000 (a reader that falls behind).
+#    name             ip  N  l_clk ps  offb tick   ticks mode     expect defines                          must fail
+trow neg_s6_no_drop_rule 1k 10 4069.0 1   100000 4     gap      FAIL "DMAC BLOCK_WORDS=4160 GAP_FROM=100000 GAP_TO=250000 ARGUS_SPECTRUM_FAULT_NO_DROP_RULE" packets
+trow neg_s6_unaligned  1k 10 4069.0   1    100000 4     gap      FAIL "DMAC BLOCK_WORDS=1920 GAP_FROM=100000 GAP_TO=250000" packets
+trow s6_b2b            1k 10 4069.0   1    100000 3     normal   PASS "DMAC BLOCK_WORDS=4160"
+trow s6_b2b_unaligned  1k 10 4069.0   1    100000 3     normal   PASS "DMAC BLOCK_WORDS=1920"
+trow s6_gap            1k 10 4069.0   1    100000 4     gap      PASS "DMAC BLOCK_WORDS=4160 GAP_FROM=100000 GAP_TO=250000"
 fi
 if [ "$FFT" = 1 ]; then
 ip 1k_trunc 10 truncation
