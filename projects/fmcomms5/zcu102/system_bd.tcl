@@ -65,6 +65,21 @@ ad_ip_parameter axi_ad9361_0 CONFIG.DELAY_REFCLK_FREQUENCY 500
 ad_ip_parameter axi_ad9361_1 CONFIG.ADC_INIT_DELAY 8
 ad_ip_parameter axi_ad9361_1 CONFIG.DELAY_REFCLK_FREQUENCY 500
 
+# RnP ARGUS-108: no IDELAYCTRL in either core. Every RX input delay runs in
+# COUNT mode (ad_data_in.v: DELAY_FORMAT default "COUNT"), and UG571 v1.16
+# (IDELAYE3, DELAY_FORMAT): "When the DELAY_FORMAT is set to COUNT, the
+# delay line is not calibrated ... Therefore, do not use an IDELAYCTRL
+# component." With one, Vivado put both cores' IDELAYCTRLs in one I/O byte
+# (BITSLICE_CONTROL_X0Y0/X0Y1, clock region X3Y0), in neither chip's bank,
+# and chip B's never reported ready (ARGUS-91 board read; UG571: in a bank,
+# used IDELAYCTRLs have a cascaded RDY and need their resets asserted at the
+# same time, and here each core has its own). Not ready, up_delay_cntrl never
+# loads ADC_INIT_DELAY on chip B, reads its delays as 0xFFFFFFFF and the
+# interface-ok bit reads 0. With IODELAY_CTRL 0, ad_data_in.v ties
+# delay_locked to 1 on both cores.
+ad_ip_parameter axi_ad9361_0 CONFIG.IODELAY_CTRL 0
+ad_ip_parameter axi_ad9361_1 CONFIG.IODELAY_CTRL 0
+
 ad_ip_parameter util_ad9361_divclk CONFIG.SIM_DEVICE ULTRASCALE
 
 # RnP ARGUS-97: the RX and TX DMAs buffer 32 bursts of 2 KiB (64 KiB) instead of
