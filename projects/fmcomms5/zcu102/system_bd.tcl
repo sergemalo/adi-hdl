@@ -76,7 +76,8 @@ ad_ip_parameter axi_ad9361_1 CONFIG.DELAY_REFCLK_FREQUENCY 500
 # same time, and here each core has its own). Not ready, up_delay_cntrl never
 # loads ADC_INIT_DELAY on chip B, reads its delays as 0xFFFFFFFF and the
 # interface-ok bit reads 0. With IODELAY_CTRL 0, ad_data_in.v ties
-# delay_locked to 1 on both cores.
+# delay_locked to 1 on both cores. system_constr_impl.xdc clears the delays'
+# IODELAY_GROUP, or the placer's DRC PLIDC-1 stops the build.
 ad_ip_parameter axi_ad9361_0 CONFIG.IODELAY_CTRL 0
 ad_ip_parameter axi_ad9361_1 CONFIG.IODELAY_CTRL 0
 
