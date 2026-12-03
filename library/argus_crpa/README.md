@@ -18,7 +18,8 @@ Rules:
   above, with the issue that made it.
 - The modules are plain Verilog, used as block-design module references (as on
   CRPA). `axi_iq_ctrl.v` needs `library/common/up_axi.v`.
-- Benches and checks live in `sim/`.
+- Benches and checks live in `sim/`. IQO (rung D.2, ARGUS-115):
+  `sim/run_iqo_sims.sh` (Vivado 2026.1 xsim, python3 stdlib).
 
 Users: RX IQO (ARGUS-115); later the TX IQO, and FIR and PHASE (both chains).
 Architecture: [RnP FPGA architecture](https://docs.google.com/document/d/1nIzCMTjgPtm3xxqsx5gFfC1N4cBrawC1t2JvFQwO0n4/edit), sections 2, 3 and 10.
