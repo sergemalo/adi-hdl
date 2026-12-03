@@ -37,7 +37,11 @@ module phase_rot #(
   input  wire signed [COEFF_WIDTH-1:0] b_in,      // Q2.16; identity = 0
   output reg                           valid_out,
   output reg  signed [DATA_WIDTH-1:0]  i_out,
-  output reg  signed [DATA_WIDTH-1:0]  q_out
+  output reg  signed [DATA_WIDTH-1:0]  q_out,
+  // RnP (ARGUS-117, plan D12): 1 = this output sample was clamped, registered
+  // with i_out / q_out. argus_flags makes it sticky.
+  output reg                           i_sat,
+  output reg                           q_sat
 );
 
   // ---- fixed pipeline depth: rx0's delay line MUST match this ----
@@ -90,6 +94,8 @@ module phase_rot #(
     // stage 4
     i_out <= sat(shr_i);
     q_out <= sat(shr_q);
+    i_sat <= (shr_i > SAT_MAX) || (shr_i < SAT_MIN);
+    q_sat <= (shr_q > SAT_MAX) || (shr_q < SAT_MIN);
   end
 
   // valid pipeline (reset so no spurious valid at power-up)

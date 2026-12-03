@@ -82,7 +82,19 @@ module fir_bank #(
   output     signed [DATA_WIDTH-1:0]          dout_fir_4,
   output     signed [DATA_WIDTH-1:0]          dout_fir_5,
   output     signed [DATA_WIDTH-1:0]          dout_fir_6,
-  output     signed [DATA_WIDTH-1:0]          dout_fir_7
+  output     signed [DATA_WIDTH-1:0]          dout_fir_7,
+
+  // RnP (ARGUS-117, plan D12): per-lane saturation, fir_i0's registered sat
+  // (1 = that lane's output sample was clamped); 0 on lanes 0,1 (chan_delay).
+  // argus_flags makes it sticky.
+  output                                      sat_0,
+  output                                      sat_1,
+  output                                      sat_2,
+  output                                      sat_3,
+  output                                      sat_4,
+  output                                      sat_5,
+  output                                      sat_6,
+  output                                      sat_7
 );
 
   localparam NUM_CHANNELS = 8;                       // FMCOMMS5 lanes (fixed)
@@ -93,6 +105,12 @@ module fir_bank #(
   wire signed [DATA_WIDTH-1:0] din  [0:NUM_CHANNELS-1];
   wire signed [DATA_WIDTH-1:0] dout [0:NUM_CHANNELS-1];
   wire                          vld [0:NUM_CHANNELS-1];
+  wire                          sat [0:NUM_CHANNELS-1];
+
+  assign sat_0 = sat[0]; assign sat_1 = sat[1];
+  assign sat_2 = sat[2]; assign sat_3 = sat[3];
+  assign sat_4 = sat[4]; assign sat_5 = sat[5];
+  assign sat_6 = sat[6]; assign sat_7 = sat[7];
 
   assign din[0] = din_0; assign din[1] = din_1;
   assign din[2] = din_2; assign din[3] = din_3;
@@ -159,7 +177,7 @@ module fir_bank #(
           .din      (din[c]),
           .dout_fir (dout[c]),
           .dout_ref (),                 // unused in the 8-lane production path
-          .sat      ()                  // always 0 for a pure delay
+          .sat      (sat[c])            // always 0 for a pure delay
         );
       end else begin: g_fir
         fir_i0 #(
@@ -177,7 +195,7 @@ module fir_bank #(
           .coeff_frac  (coeff_frac),
           .dout_fir    (dout[c]),
           .dout_ref    (),                 // unused in the 8-lane production path
-          .sat         ()                  // per-lane saturation flag (available)
+          .sat         (sat[c])            // per-lane saturation flag (RnP: brought out)
         );
       end
     end

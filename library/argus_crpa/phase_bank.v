@@ -30,7 +30,10 @@ module phase_bank #(
 
   output wire valid_out,
   output wire [DATA_WIDTH-1:0] dout_0, dout_1, dout_2, dout_3,
-  output wire [DATA_WIDTH-1:0] dout_4, dout_5, dout_6, dout_7
+  output wire [DATA_WIDTH-1:0] dout_4, dout_5, dout_6, dout_7,
+  // RnP (ARGUS-117, plan D12): per-lane saturation (lane 2c = I, 2c+1 = Q of
+  // channel c), registered with dout. argus_flags makes it sticky.
+  output wire sat_0, sat_1, sat_2, sat_3, sat_4, sat_5, sat_6, sat_7
 );
   // ---- coherent active_sel CDC: one 2-FF synchronizer, fanned to all channels ----
   (* ASYNC_REG = "TRUE" *) reg sel_meta, sel_sync;
@@ -47,6 +50,8 @@ module phase_bank #(
   assign dout_4=dout[4]; assign dout_5=dout[5]; assign dout_6=dout[6]; assign dout_7=dout[7];
 
   wire [3:0] vo;
+  wire [7:0] sat;
+  assign {sat_7, sat_6, sat_5, sat_4, sat_3, sat_2, sat_1, sat_0} = sat;
   genvar c;
   generate for (c=0; c<4; c=c+1) begin : ch
     wire signed [COEFF_WIDTH-1:0] a0 = a_bank0[c*COEFF_WIDTH +: COEFF_WIDTH];
@@ -63,7 +68,8 @@ module phase_bank #(
       .clk(clk), .rstn(rstn), .valid_in(valid_in),
       .i_in(din[2*c]), .q_in(din[2*c+1]),
       .a_in(a_sel),    .b_in(b_sel),
-      .valid_out(vo[c]), .i_out(dout[2*c]), .q_out(dout[2*c+1])
+      .valid_out(vo[c]), .i_out(dout[2*c]), .q_out(dout[2*c+1]),
+      .i_sat(sat[2*c]), .q_sat(sat[2*c+1])
     );
   end endgenerate
 
