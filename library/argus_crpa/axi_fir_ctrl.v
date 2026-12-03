@@ -35,6 +35,7 @@
 //     0x000  ID        RO   reads 0x46495238 ("FIR8" -- marks the widened map)
 //     0x004  SCRATCH   RW   free 32-bit register (AXI liveness test)
 //     0x008  CFG       RW   [4:0] coeff_frac (Q-format shift, ALL channels)
+//                           RnP: resets to 16, every bank to identity (below)
 //     0x00C  CTRL      RW   [0]   active_sel (0=bank0, 1=bank1, ALL channels)
 //
 //   PER-CHANNEL coefficients (channel c in 0..NUM_CHANNELS-1, tap k in
@@ -185,13 +186,31 @@ module axi_fir_ctrl #(
   // pre-reclaim design for every channel, including 0 and 1.
   // ---------------------------------------------------------------------
   reg [31:0]              up_scratch     = 32'd0;
-  reg [ 4:0]              up_coeff_frac  = 5'd0;
+  // RnP (ARGUS-117, Serge 2026-12-03): reset and power-up to IDENTITY, as
+  // axi_phase_ctrl does: coeff_frac 16 (Q2.16) and, in both banks of every
+  // channel, the centre tap at 1.0 (65536), every other tap 0. Each FIR then
+  // passes its input bit-exact, (x*65536 + 32768) >>> 16 = x, delayed by
+  // CENTER + LATENCY samples as chan_delay; idle is passthrough from the
+  // moment the bitstream loads (CRPA reset everything to 0: CH1-CH3 zero).
+  localparam [4:0]             IDENT_FRAC = 5'd16;
+  localparam integer           CENTER     = (NUM_COEFF - 1) / 2;
+  localparam [COEFF_WIDTH-1:0] UNITY      = 1 << 16;   // needs COEFF_WIDTH >= 18
+
+  reg [ 4:0]              up_coeff_frac  = IDENT_FRAC;
   reg                     up_active_sel  = 1'b0;
 
   (* ram_style = "registers" *)
   reg [COEFF_WIDTH-1:0]   up_coeff0 [0:TOTAL_COEFF-1];
   (* ram_style = "registers" *)
   reg [COEFF_WIDTH-1:0]   up_coeff1 [0:TOTAL_COEFF-1];
+
+  integer ii;
+  initial begin
+    for (ii = 0; ii < TOTAL_COEFF; ii = ii + 1) begin
+      up_coeff0[ii] = ((ii % NUM_COEFF) == CENTER) ? UNITY : {COEFF_WIDTH{1'b0}};
+      up_coeff1[ii] = ((ii % NUM_COEFF) == CENTER) ? UNITY : {COEFF_WIDTH{1'b0}};
+    end
+  end
 
   integer ci, ti, fi;
 
@@ -204,11 +223,11 @@ module axi_fir_ctrl #(
     if (up_rstn == 1'b0) begin
       up_wack       <= 1'b0;
       up_scratch    <= 32'd0;
-      up_coeff_frac <= 5'd0;
+      up_coeff_frac <= IDENT_FRAC;
       up_active_sel <= 1'b0;
       for (fi = 0; fi < TOTAL_COEFF; fi = fi + 1) begin
-        up_coeff0[fi] <= {COEFF_WIDTH{1'b0}};
-        up_coeff1[fi] <= {COEFF_WIDTH{1'b0}};
+        up_coeff0[fi] <= ((fi % NUM_COEFF) == CENTER) ? UNITY : {COEFF_WIDTH{1'b0}};
+        up_coeff1[fi] <= ((fi % NUM_COEFF) == CENTER) ? UNITY : {COEFF_WIDTH{1'b0}};
       end
     end else begin
       up_wack <= up_wreq;

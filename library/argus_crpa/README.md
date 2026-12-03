@@ -11,11 +11,11 @@ Origin: `~/w/adi-hdl`, branch `2023_R2_p1_SM`, `projects/fmcomms5/zc702/`.
 | `iq_override.v` | `0ffab9d45` | no |
 | `axi_iq_ctrl.v` | `0ffab9d45` | no |
 | `fir_i0.v` | `b68b69e9d` | no |
-| `fir_bank.v` | `cc0707254` | no |
+| `fir_bank.v` | `cc0707254` | ARGUS-117: `sat_0..7` out |
 | `chan_delay.v` | `cc0707254` | no |
-| `axi_fir_ctrl.v` | `854dbecf5` | no |
-| `phase_rot.v` | `3c718527e` | no |
-| `phase_bank.v` | `091495d2b` | no |
+| `axi_fir_ctrl.v` | `854dbecf5` | ARGUS-117: reset and power-up to identity |
+| `phase_rot.v` | `3c718527e` | ARGUS-117: `i_sat`, `q_sat` |
+| `phase_bank.v` | `091495d2b` | ARGUS-117: `sat_0..7` out |
 | `axi_phase_ctrl.v` | `091495d2b` | no |
 
 Rules:
