@@ -27,6 +27,9 @@ Rules:
   CRPA). `axi_iq_ctrl.v` needs `library/common/up_axi.v`.
 - Benches and checks live in `sim/`. IQO (rung D.2, ARGUS-115):
   `sim/run_iqo_sims.sh` (Vivado 2026.1 xsim, python3 stdlib).
+  FIR and PHASE (rung D.3, ARGUS-117): `sim/run_fp_sims.sh`, which also runs
+  CRPA's unmodified files (from the byte-identical commit `18cf53d69`) beside
+  ours.
 
 Users: RX IQO (ARGUS-115), RX FIR and PHASE (ARGUS-117); later the TX instances.
 Architecture: [RnP FPGA architecture](https://docs.google.com/document/d/1nIzCMTjgPtm3xxqsx5gFfC1N4cBrawC1t2JvFQwO0n4/edit), sections 2, 3 and 10.
