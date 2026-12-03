@@ -6,10 +6,17 @@ stays read only.
 
 Origin: `~/w/adi-hdl`, branch `2023_R2_p1_SM`, `projects/fmcomms5/zc702/`.
 
-| File | CRPA commit | Changed in RnP |
+| File | CRPA commit (the file's last) | Changed in RnP |
 |---|---|---|
 | `iq_override.v` | `0ffab9d45` | no |
 | `axi_iq_ctrl.v` | `0ffab9d45` | no |
+| `fir_i0.v` | `b68b69e9d` | no |
+| `fir_bank.v` | `cc0707254` | no |
+| `chan_delay.v` | `cc0707254` | no |
+| `axi_fir_ctrl.v` | `854dbecf5` | no |
+| `phase_rot.v` | `3c718527e` | no |
+| `phase_bank.v` | `091495d2b` | no |
+| `axi_phase_ctrl.v` | `091495d2b` | no |
 
 Rules:
 
@@ -21,5 +28,5 @@ Rules:
 - Benches and checks live in `sim/`. IQO (rung D.2, ARGUS-115):
   `sim/run_iqo_sims.sh` (Vivado 2026.1 xsim, python3 stdlib).
 
-Users: RX IQO (ARGUS-115); later the TX IQO, and FIR and PHASE (both chains).
+Users: RX IQO (ARGUS-115), RX FIR and PHASE (ARGUS-117); later the TX instances.
 Architecture: [RnP FPGA architecture](https://docs.google.com/document/d/1nIzCMTjgPtm3xxqsx5gFfC1N4cBrawC1t2JvFQwO0n4/edit), sections 2, 3 and 10.
