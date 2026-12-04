@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ARGUS-118, rung D.4: xsim of argus_flags (library/argus_chain), with
+# ARGUS-118, ARGUS-119, rung D.4: xsim of argus_flags (library/argus_chain), with
 # rx_shift_clip on its clip ports, checked by afl_sim.py against its own model.
 #
 #   ./run_afl_sims.sh
@@ -13,6 +13,8 @@
 #                  event through a 2-FF synchronizer (misses l_clk):  pulse
 #   neg_xfer       the same through up_xfer_status (an event from
 #                  before a clear comes back after it):               clear
+#   neg_len_live   tx_chk_length takes TX_CHK_LENGTH at the pulse,
+#                  not as the arm took it:                            txlen
 #   nominal        fs 61.44 MSPS: every check passes
 #   nominal_slow   fs 30.72 MSPS: every check passes
 #
@@ -60,6 +62,7 @@ printf "%-15s %-6s %-6s %s\n" row expect got bench
 row neg_w0_clear   FAIL w1c   ARGUS_FLAGS_FAULT_W0_CLEAR
 row neg_raw_sync   FAIL pulse ARGUS_FLAGS_FAULT_RAW_SYNC
 row neg_xfer       FAIL clear ARGUS_FLAGS_FAULT_XFER
+row neg_len_live   FAIL txlen ARGUS_FLAGS_FAULT_LEN_LIVE
 row nominal        PASS ""
 row nominal_slow   PASS ""    ARGUS_FLAGS_TB_SLOW
 for r in nominal nominal_slow; do echo "  $r:"; sed 's/^/    /' "$W/$r/check.log"; done

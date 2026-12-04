@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ARGUS-118, rung D.4: check tb_argus_flags' record (stdlib only).
+"""ARGUS-118, ARGUS-119, rung D.4: check tb_argus_flags' record (stdlib only).
 
     afl_sim.py check DIR
 
@@ -12,7 +12,8 @@ and Serge's decisions of 2026-12-03, not from the RTL:
   sticky   an event sets its bit; the bit stays 1 until a write clears it
   W1C      a write clears exactly the bits written 1 (RX_SAT, TX_SAT [15:0]);
            a 1 in any of RX_CLIP [7:0] clears every clip flag and count;
-           a 1 in TX_CHK_CTRL [0] sends one clear pulse to the checker;
+           a 1 in TX_CHK_CTRL [0] sends one clear pulse to the checker,
+           with TX_CHK_LENGTH as written before that write;
            any other write changes nothing
   PENDING  a clear is confirmed by the first read of its PENDING bit that
            starts after the write ended and reads 0. After that, a read never
@@ -26,8 +27,8 @@ and Serge's decisions of 2026-12-03, not from the RTL:
   stall    with tx_clk stopped, a TX clear stays pending
 
 Checks:
-  regs   ID AFLG, SCRATCH, every register 0 after reset, unmapped offsets
-         and TX_CHK_CTRL read 0
+  regs   ID AFLG, SCRATCH and TX_CHK_LENGTH read what was written, every
+         register 0 after reset, unmapped offsets and TX_CHK_CTRL read 0
   pulse  every bit read 1 after its event (one clock of its own domain), and
          0 when never set
   clear  bits read 0 after their clear, events just before the write
@@ -35,7 +36,10 @@ Checks:
   w1c    bits survive writes of 0 and writes that do not name them; clear
          pulses only from clearing writes, at least one for each
   clip   flags and counts as the model, quiet and live
-  txchk  TX_CHK_STATUS0-6 read the checker's words
+  txchk  the 15 TX_CHK status words read the checker's words
+  txlen  each tx_chk_clear pulse carries the TX_CHK_LENGTH written before
+         its TX_CHK_CTRL write, not one written after (tx_clk stopped: the
+         pulse comes after a later LENGTH write)
   stall  TX_PENDING [1:0] read 1 while tx_clk is stopped, and fall after
   end    every register 0 after the final clears
 """
@@ -46,8 +50,8 @@ from bisect import bisect_left, bisect_right
 LAT = 3000.0          # ns
 JUST = 40.0           # ns: "just before" a write, "just after" a confirmation
 A = dict(ID=0x000, SCRATCH=0x004, RX_SAT=0x008, RX_CLIP=0x00C, RX_PEND=0x030,
-         TX_SAT=0x034, TX_PEND=0x038, TX_CTRL=0x040)
-CNT0, CHK0 = 0x010, 0x044
+         TX_SAT=0x034, TX_PEND=0x038, TX_CTRL=0x040, TX_LEN=0x044, TX_LEN_HI=0x048)
+CNT0, CHK0, NCHK = 0x010, 0x04C, 15
 SAT = {0: (A["RX_SAT"], A["RX_PEND"]), 1: (A["TX_SAT"], A["TX_PEND"])}
 INF = float("inf")
 
@@ -55,6 +59,7 @@ INF = float("inf")
 def parse(d):
     ev = {0: {b: [] for b in range(16)}, 1: {b: [] for b in range(16)}}
     rails, wr, rd, words, xs, gates, phases = [], [], [], [], {0: [], 1: []}, [], []
+    xlen = {}
     phase = 0
     with open(f"{d}/lines.txt") as fh:
         for line in fh:
@@ -69,16 +74,18 @@ def parse(d):
                 rec = dict(t0=float(p[1]), t1=float(p[2]), a=int(p[3], 16), v=int(p[4], 16), ph=phase)
                 (wr if p[0] == "W" else rd).append(rec)
             elif p[0] == "S":
-                words.append((float(p[1]), [int(x, 16) for x in p[2:9]]))
+                words.append((float(p[1]), [int(x, 16) for x in p[2:2 + NCHK]]))
             elif p[0] == "X":
                 xs[int(p[2])].append(float(p[1]))
+                if len(p) > 3:
+                    xlen[float(p[1])] = int(p[3], 16)
             elif p[0] == "G":
                 gates.append((float(p[1]), int(p[2])))
     for dom in ev.values():
         for b in dom:
             dom[b].sort()
     rails.sort()
-    return ev, rails, wr, rd, words, xs, gates
+    return ev, rails, wr, rd, words, xs, gates, xlen
 
 
 def any_in(ts, lo, hi, lo_open=True):
@@ -99,7 +106,7 @@ def main(argv):
     if len(argv) != 2 or argv[0] != "check":
         print(__doc__)
         return 3
-    ev, rails, wr, rd, words, xs, gates = parse(argv[1])
+    ev, rails, wr, rd, words, xs, gates, xlen = parse(argv[1])
     fails = 0
 
     def report(name, ok, detail):
@@ -110,17 +117,19 @@ def main(argv):
     # ------------------------------------------------------------ regs
     bad = []
     p1 = [r for r in rd if r["ph"] == 1]
-    sc = [w for w in wr if w["a"] == A["SCRATCH"]]
-    for r in p1:
-        prev = [w for w in sc if w["t1"] < r["t0"]]
-        want = 0x41464C47 if r["a"] == A["ID"] else prev[-1]["v"] if r["a"] == A["SCRATCH"] and prev else 0
+    rw = (A["SCRATCH"], A["TX_LEN"], A["TX_LEN_HI"])
+    for r in [r for r in rd if r["ph"] == 1 or r["a"] in rw]:
+        prev = [w for w in wr if w["a"] == r["a"] and w["t1"] < r["t0"]]
+        want = 0x41464C47 if r["a"] == A["ID"] else prev[-1]["v"] if r["a"] in rw and prev else 0
         if r["v"] != want:
             bad.append(f"{r['a']:03x}={r['v']:08x} (want {want:08x})")
     bad += [f"TX_CHK_CTRL read {r['v']:x}" for r in rd if r["a"] == A["TX_CTRL"] and r["v"]]
-    unm = [r for r in rd if r["a"] in (0x03C, 0x060, 0x100, 0xFFFC)]
-    report("regs", not bad and len(p1) > 25 and len(unm) == 4,
+    unm = [r for r in rd if r["a"] in (0x03C, 0x088, 0x100, 0xFFFC)]
+    nlen = sum(1 for r in rd if r["a"] in rw[1:])
+    report("regs", not bad and len(p1) > 40 and len(unm) == 4 and nlen >= 12,
            "; ".join(bad[:4]) or f"{len(p1)} reads: ID AFLG, SCRATCH, every register 0 after "
-           "reset; 0x03c, 0x060, 0x100, 0xfffc and TX_CHK_CTRL read 0")
+           f"reset; 0x03c, 0x088, 0x100, 0xfffc and TX_CHK_CTRL read 0; {nlen} reads of "
+           "TX_CHK_LENGTH return the last write")
 
     # ------------------------------------------------------------ sticky sat bits
     res = {c: [0, []] for c in ("pulse", "clear", "w1c")}   # judged, errors
@@ -251,7 +260,7 @@ def main(argv):
     tbad, tn = [], 0
     st = [t for t, _ in words]
     for r in rd:
-        if not CHK0 <= r["a"] < CHK0 + 28:
+        if not CHK0 <= r["a"] < CHK0 + 4 * NCHK:
             continue
         i = bisect_right(st, r["t0"] - LAT) - 1
         if any_in(st, r["t0"] - LAT, r["t1"]):
@@ -260,8 +269,27 @@ def main(argv):
         tn += 1
         if r["v"] != want:
             tbad.append(f"{r['a']:03x} read {r['v']:08x}, want {want:08x}")
-    report("txchk", not tbad and tn >= 35,
-           "; ".join(tbad[:3]) or f"{tn} reads of TX_CHK_STATUS0-6 equal the checker's words")
+    report("txchk", not tbad and tn >= 75,
+           "; ".join(tbad[:3]) or f"{tn} reads of the 15 TX_CHK status words equal the checker's words")
+
+    # ------------------------------------------------------------ txlen
+    lbad, ln, after = [], 0, 0
+    arms = [w for w in wr if w["a"] == A["TX_CTRL"] and w["v"] & 1]
+    for x in xs[1]:
+        w = max((a for a in arms if a["t0"] <= x), key=lambda a: a["t0"], default=None)
+        if w is None or x not in xlen:
+            lbad.append(f"tx_chk_clear at {x:.0f} ns: no arm or no length recorded")
+            continue
+        lo = [v for v in wr if v["a"] == A["TX_LEN"] and v["t1"] < w["t0"]]
+        hi = [v for v in wr if v["a"] == A["TX_LEN_HI"] and v["t1"] < w["t0"]]
+        want = (lo[-1]["v"] if lo else 0) | (hi[-1]["v"] if hi else 0) << 32
+        after += any(w["t1"] < v["t0"] and v["t1"] < x for v in wr if v["a"] == A["TX_LEN"])
+        ln += 1
+        if xlen[x] != want:
+            lbad.append(f"tx_chk_clear at {x:.0f} ns carries {xlen[x]:x}, want {want:x}")
+    report("txlen", not lbad and ln >= 7 and after >= 1,
+           "; ".join(lbad[:3]) or f"{ln} arms, each with the LENGTH written before it; "
+           f"{after} with a LENGTH write between the arm and its pulse, not taken")
 
     # ------------------------------------------------------------ stall
     (g0, _), (g1, _) = gates[0], gates[1]

@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-// ARGUS-118, rung D.4: argus_flags, with rx_shift_clip feeding its clip
+// ARGUS-118, ARGUS-119, rung D.4: argus_flags, with rx_shift_clip feeding its clip
 // ports as in the RX chain. The bench only drives and records; afl_sim.py
 // checks everything against its own model.
 //
@@ -12,8 +12,9 @@
 //   K t mask               a valid beat at the ADC rail on the lanes in mask
 //   W t0 t1 addr data      AXI write: awvalid raised at t0, bvalid seen at t1
 //   R t0 t1 addr data      AXI read: arvalid raised at t0, data taken at t1
-//   S t w0 .. w6           tx_chk_status takes these words
-//   X t dom                a clear pulse out: dom 0 rx_clip_clear, 1 tx_chk_clear
+//   S t w0 .. w14          tx_chk_status takes these words
+//   X t dom [len]          a clear pulse out: dom 0 rx_clip_clear, 1 tx_chk_clear
+//                          with tx_chk_length (hex) on the clock after it
 //   G t on                 tx_clk stopped (0) or running again (1)
 //
 // Phases (each starts and ends with every flag clear):
@@ -23,7 +24,7 @@
 //   3 an event on the source clock just before a W1C write starts
 //   4 clip: rails on rx_shift_clip, counts read quiet and live, shared clear
 //     by bit 7, bit 0, 0xff, and a write of 0
-//   5 TX checker words and TX_CHK_CTRL
+//   5 TX checker words, TX_CHK_LENGTH and TX_CHK_CTRL
 //   6 tx_clk stopped with a TX_SAT clear in flight
 //   7 random: pulses on every bit, rails, writes with random masks, polls
 //     and reads, all concurrent
@@ -45,7 +46,8 @@ module tb_argus_flags;
 
   // ------------------------------------------------------------ DUT
   reg  [15:0]  rx_sat = 16'd0, tx_sat = 16'd0;
-  reg  [223:0] tx_chk = 224'd0;
+  reg  [479:0] tx_chk = 480'd0;
+  wire [63:0]  tx_chk_length;
   wire         rx_clip_clear, tx_chk_clear;
   wire [7:0]   clip_flag;
   wire [255:0] clip_cnt;
@@ -80,7 +82,7 @@ module tb_argus_flags;
     .tx_fir_sat_4(tx_sat[4]), .tx_fir_sat_5(tx_sat[5]), .tx_fir_sat_6(tx_sat[6]), .tx_fir_sat_7(tx_sat[7]),
     .tx_phs_sat_0(tx_sat[8]), .tx_phs_sat_1(tx_sat[9]), .tx_phs_sat_2(tx_sat[10]), .tx_phs_sat_3(tx_sat[11]),
     .tx_phs_sat_4(tx_sat[12]), .tx_phs_sat_5(tx_sat[13]), .tx_phs_sat_6(tx_sat[14]), .tx_phs_sat_7(tx_sat[15]),
-    .tx_chk_status(tx_chk), .tx_chk_clear(tx_chk_clear),
+    .tx_chk_status(tx_chk), .tx_chk_clear(tx_chk_clear), .tx_chk_length(tx_chk_length),
     .s_axi_aclk(a_clk), .s_axi_aresetn(a_rstn),
     .s_axi_awvalid(awvalid), .s_axi_awaddr(awaddr), .s_axi_awprot(3'd0), .s_axi_awready(awready),
     .s_axi_wvalid(wvalid), .s_axi_wdata(wdata), .s_axi_wstrb(4'hf), .s_axi_wready(wready),
@@ -90,7 +92,7 @@ module tb_argus_flags;
 
   localparam [15:0] ID = 16'h000, SCRATCH = 16'h004, RX_SAT = 16'h008, RX_CLIP = 16'h00C,
                     RX_CNT0 = 16'h010, RX_PEND = 16'h030, TX_SAT = 16'h034, TX_PEND = 16'h038,
-                    TX_CTRL = 16'h040, TX_CHK0 = 16'h044;
+                    TX_CTRL = 16'h040, TX_LEN = 16'h044, TX_CHK0 = 16'h04C;
 
   // ------------------------------------------------------------ recorders
   // every pulse and rail is recorded at the edge that takes it
@@ -110,7 +112,7 @@ module tb_argus_flags;
   always @(posedge tx_clk) begin
     for (tb = 0; tb < 16; tb = tb + 1)
       if (tx_sat[tb]) $fwrite(f, "E %0.3f 1 %0d\n", $realtime, tb);
-    if (tx_chk_clear) $fwrite(f, "X %0.3f 1\n", $realtime);
+    if (tx_chk_clear) $fwrite(f, "X %0.3f 1 %h\n", $realtime, tx_chk_length);
   end
 
   // ------------------------------------------------------------ AXI master
@@ -239,8 +241,11 @@ module tb_argus_flags;
     wr(SCRATCH, 32'h5a5a_c3c3); rd(SCRATCH);
     wr(SCRATCH, 32'h0000_0118); rd(SCRATCH);
     read_all;
-    rd(TX_CTRL); rd(16'h03C); rd(16'h060); rd(16'h100); rd(16'hfffc);
-    for (k = 0; k < 7; k = k + 1) rd(TX_CHK0 + 4 * k);
+    rd(TX_CTRL); rd(16'h03C); rd(16'h088); rd(16'h100); rd(16'hfffc);
+    for (k = 0; k < 15; k = k + 1) rd(TX_CHK0 + 4 * k);
+    rd(TX_LEN); rd(TX_LEN + 4);
+    wr(TX_LEN, 32'h1234_5678); rd(TX_LEN); rd(TX_LEN + 4);
+    wr(TX_LEN + 4, 32'h0000_00a9); rd(TX_LEN); rd(TX_LEN + 4);
 
     // ---------------------------------------------------------- 2 every bit
     $fwrite(f, "P 2\n");
@@ -320,13 +325,19 @@ module tb_argus_flags;
     $fwrite(f, "P 5\n");
     for (j = 0; j < 4; j = j + 1) begin
       @(posedge tx_clk); #1;
-      for (k = 0; k < 7; k = k + 1) tx_chk[32 * k +: 32] = $random(rs);
-      $fwrite(f, "S %0.3f %h %h %h %h %h %h %h\n", $realtime,
-              tx_chk[31:0], tx_chk[63:32], tx_chk[95:64], tx_chk[127:96],
-              tx_chk[159:128], tx_chk[191:160], tx_chk[223:192]);
+      for (k = 0; k < 15; k = k + 1) tx_chk[32 * k +: 32] = $random(rs);
+      $fwrite(f, "S %0.3f", $realtime);
+      for (k = 0; k < 15; k = k + 1) $fwrite(f, " %h", tx_chk[32 * k +: 32]);
+      $fwrite(f, "\n");
       settle;
-      for (k = 0; k < 7; k = k + 1) rd(TX_CHK0 + 4 * k);
+      for (k = 0; k < 15; k = k + 1) rd(TX_CHK0 + 4 * k);
       rd(TX_CTRL);
+    end
+    // each arm carries the LENGTH written before it, not one written after
+    for (j = 0; j < 3; j = j + 1) begin
+      wr(TX_LEN, $random(rs)); wr(TX_LEN + 4, $random(rs));
+      wr(TX_CTRL, 32'd1); wr(TX_LEN, $random(rs));
+      wait_clear(TX_PEND, 1); settle; rd(TX_LEN); rd(TX_LEN + 4);
     end
     wr(TX_CTRL, 32'd0); wait_clear(TX_PEND, 1); settle;          // no arm
     wr(TX_CTRL, 32'hffff_fffe); wait_clear(TX_PEND, 1); settle;  // no arm
@@ -340,7 +351,9 @@ module tb_argus_flags;
     @(posedge tx_clk); #0.5 tx_run = 1'b0;
     $fwrite(f, "G %0.3f 0\n", $realtime);
     #200;
+    wr(TX_LEN, 32'h0000_0a0a); wr(TX_LEN + 4, 32'h0);
     wr(TX_SAT, 32'h0000_0040); wr(TX_CTRL, 32'd1);
+    wr(TX_LEN, 32'h0000_0b0b);         // after the arm: not taken by it
     for (k = 0; k < 20; k = k + 1) begin rd(TX_PEND); #500; end
     rd(TX_SAT);
     $fwrite(f, "G %0.3f 1\n", $realtime);
@@ -383,6 +396,8 @@ module tb_argus_flags;
     $display("TB: FAULT_RAW_SYNC");
 `elsif ARGUS_FLAGS_FAULT_XFER
     $display("TB: FAULT_XFER");
+`elsif ARGUS_FLAGS_FAULT_LEN_LIVE
+    $display("TB: FAULT_LEN_LIVE");
 `elsif ARGUS_FLAGS_TB_SLOW
     $display("TB: nominal, fs 30.72 MSPS");
 `else

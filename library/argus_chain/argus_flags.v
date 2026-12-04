@@ -12,8 +12,11 @@
 //   0x030  RX_PENDING   RO   [0] RX_SAT clear in flight, [1] RX_CLIP clear in flight
 //   0x034  TX_SAT       W1C  as RX_SAT (tx_clk)
 //   0x038  TX_PENDING   RO   [0] TX_SAT clear in flight, [1] TX_CHK arm in flight
-//   0x040  TX_CHK_CTRL  W1   [0] clears and arms the TX pattern checker; reads 0
-//   0x044-0x05C  TX_CHK_STATUS0-6  RO  the checker's 7 words (ARGUS-119)
+//   0x040  TX_CHK_CTRL  W1   [0] clears and arms the TX pattern checker and
+//                            latches TX_CHK_LENGTH; reads 0
+//   0x044, 0x048  TX_CHK_LENGTH lo, hi  RW  N, the pattern file's frame count
+//   0x04C-0x084  TX_CHK_STATE .. TX_CHK_FRAMES_CH3 hi  RO  the checker's 15
+//                            status words (tx_pattern_check.v, ARGUS-119)
 //   other offsets read 0
 //
 // Crossing (Serge, 2026-12-03, ARGUS-118 decision 1). Every sticky bit lives
@@ -29,15 +32,17 @@
 // cleared state: PENDING falls only then, so a read after PENDING reads 0
 // never shows an event from before the clear. A write while a clear is in
 // flight is queued and sent next; PENDING covers both. If the source clock
-// stops, its PENDING bit stays 1.
+// stops, its PENDING bit stays 1. The arm carries TX_CHK_LENGTH the same way
+// as a clear carries its mask: latched with the toggle, held until the
+// acknowledge, taken in tx_clk on the clock that sends tx_chk_clear.
 //
 // up_xfer_status was not used: it ORs events over windows of 64 source
 // clocks, so a window that began before a clear can arrive after it and set
 // the bit again (a false positive; the bench's neg_xfer row shows it).
 //
-// The s_axi_aresetn reset clears SCRATCH and the AXI shim only. The flags,
-// counts and handshakes are not reset (they start at 0 when the bitstream
-// loads): a reset in one domain alone would break the handshake.
+// The s_axi_aresetn reset clears SCRATCH, TX_CHK_LENGTH and the AXI shim
+// only. The flags, counts and handshakes are not reset (they start at 0 when
+// the bitstream loads): a reset in one domain alone would break the handshake.
 //
 // Clock-crossing constraints: argus_flags_constr.xdc.
 //
@@ -48,6 +53,8 @@
 //                               domain, set by the raw event through a 2-FF
 //                               synchronizer
 //   ARGUS_FLAGS_FAULT_XFER      the same, the event through up_xfer_status
+//   ARGUS_FLAGS_FAULT_LEN_LIVE  tx_chk_length takes TX_CHK_LENGTH as it is at
+//                               the pulse, not as the arm took it
 
 module argus_flags (
   // RX: divclk
@@ -66,8 +73,9 @@ module argus_flags (
   input  wire          tx_fir_sat_4, tx_fir_sat_5, tx_fir_sat_6, tx_fir_sat_7,
   input  wire          tx_phs_sat_0, tx_phs_sat_1, tx_phs_sat_2, tx_phs_sat_3,
   input  wire          tx_phs_sat_4, tx_phs_sat_5, tx_phs_sat_6, tx_phs_sat_7,
-  input  wire [223:0]  tx_chk_status,         // checker word k = bits [32k+31:32k]
+  input  wire [479:0]  tx_chk_status,         // checker word k = bits [32k+31:32k]
   output reg           tx_chk_clear = 1'b0,   // to the checker: one tx_clk
+  output reg  [63:0]   tx_chk_length = 64'd0, // to the checker: N, from tx_chk_clear on
 
   // AXI4-Lite
   (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_axi, ASSOCIATED_RESET s_axi_aresetn" *)
@@ -100,7 +108,8 @@ module argus_flags (
   localparam [13:0] A_ID = 14'h000, A_SCRATCH = 14'h001, A_RX_SAT = 14'h002,
                     A_RX_CLIP = 14'h003, A_RX_CNT0 = 14'h004, A_RX_PEND = 14'h00C,
                     A_TX_SAT = 14'h00D, A_TX_PEND = 14'h00E, A_TX_CHK_CTRL = 14'h010,
-                    A_TX_CHK0 = 14'h011;
+                    A_TX_LEN = 14'h011, A_TX_CHK0 = 14'h013;
+  localparam        N_CHK = 15;           // checker status words
 
   wire [15:0] rx_sat_in = {rx_phs_sat_7, rx_phs_sat_6, rx_phs_sat_5, rx_phs_sat_4,
                            rx_phs_sat_3, rx_phs_sat_2, rx_phs_sat_1, rx_phs_sat_0,
@@ -120,12 +129,13 @@ module argus_flags (
   reg         up_wack  = 1'b0, up_rack = 1'b0;
   reg  [31:0] up_rdata = 32'd0;
   reg  [31:0] up_scratch = 32'd0;
+  reg  [63:0] up_tx_len = 64'd0;
 
   // the snapshots, in up_clk
   wire [281:0] rx_snap;   // {clip_ack, sat_ack, sat[15:0], clip_flag[7:0], counts[255:0]}
-  wire [241:0] tx_snap;   // {chk_ack,  sat_ack, sat[15:0], chk[223:0]}
+  wire [497:0] tx_snap;   // {chk_ack,  sat_ack, sat[15:0], chk[479:0]}
   wire         rx_clip_ack_u = rx_snap[281], rx_sat_ack_u = rx_snap[280];
-  wire         tx_chk_ack_u  = tx_snap[241], tx_sat_ack_u = tx_snap[240];
+  wire         tx_chk_ack_u  = tx_snap[497], tx_sat_ack_u = tx_snap[496];
 
   // W1C / W1 writes: the mask each one sends
 `ifdef ARGUS_FLAGS_FAULT_W0_CLEAR
@@ -142,20 +152,23 @@ module argus_flags (
 
   wire        rx_sat_req, rx_clip_req, tx_sat_req, tx_chk_req;
   wire [15:0] rx_sat_mask, tx_sat_mask;
+  wire [63:0] tx_len_sent;              // TX_CHK_LENGTH as the arm took it
   wire        rx_sat_pend, rx_clip_pend, tx_sat_pend, tx_chk_pend;
 
   argus_flags_req #(.W(16)) i_afl_rx_sat_req (
-    .clk(up_clk), .wmask(w_rx_sat), .ack(rx_sat_ack_u),
-    .req(rx_sat_req), .mask(rx_sat_mask), .pending(rx_sat_pend));
+    .clk(up_clk), .wmask(w_rx_sat), .ack(rx_sat_ack_u), .din(1'b0),
+    .req(rx_sat_req), .mask(rx_sat_mask), .dout(), .pending(rx_sat_pend));
   argus_flags_req #(.W(1)) i_afl_rx_clip_req (
-    .clk(up_clk), .wmask(w_rx_clip), .ack(rx_clip_ack_u),
-    .req(rx_clip_req), .mask(), .pending(rx_clip_pend));
+    .clk(up_clk), .wmask(w_rx_clip), .ack(rx_clip_ack_u), .din(1'b0),
+    .req(rx_clip_req), .mask(), .dout(), .pending(rx_clip_pend));
   argus_flags_req #(.W(16)) i_afl_tx_sat_req (
-    .clk(up_clk), .wmask(w_tx_sat), .ack(tx_sat_ack_u),
-    .req(tx_sat_req), .mask(tx_sat_mask), .pending(tx_sat_pend));
-  argus_flags_req #(.W(1)) i_afl_tx_chk_req (
-    .clk(up_clk), .wmask(w_tx_chk), .ack(tx_chk_ack_u),
-    .req(tx_chk_req), .mask(), .pending(tx_chk_pend));
+    .clk(up_clk), .wmask(w_tx_sat), .ack(tx_sat_ack_u), .din(1'b0),
+    .req(tx_sat_req), .mask(tx_sat_mask), .dout(), .pending(tx_sat_pend));
+  // the arm carries TX_CHK_LENGTH; a LENGTH write after the arm's own write
+  // is taken by that arm only if the arm is still queued
+  argus_flags_req #(.W(1), .D(64)) i_afl_tx_chk_req (
+    .clk(up_clk), .wmask(w_tx_chk), .ack(tx_chk_ack_u), .din(up_tx_len),
+    .req(tx_chk_req), .mask(), .dout(tx_len_sent), .pending(tx_chk_pend));
 
   // RX_SAT and TX_SAT as read
 `ifdef ARGUS_FLAGS_FAULT_RAW_SYNC
@@ -185,7 +198,7 @@ module argus_flags (
   wire [15:0] rx_sat_rd = rx_sat_up, tx_sat_rd = tx_sat_up;
   wire [1:0]  rx_pend_rd = {rx_clip_pend, 1'b0}, tx_pend_rd = {tx_chk_pend, 1'b0};
 `else
-  wire [15:0] rx_sat_rd = rx_snap[279:264], tx_sat_rd = tx_snap[239:224];
+  wire [15:0] rx_sat_rd = rx_snap[279:264], tx_sat_rd = tx_snap[495:480];
   wire [1:0]  rx_pend_rd = {rx_clip_pend, rx_sat_pend}, tx_pend_rd = {tx_chk_pend, tx_sat_pend};
 `endif
 
@@ -195,10 +208,13 @@ module argus_flags (
       up_rack    <= 1'b0;
       up_rdata   <= 32'd0;
       up_scratch <= 32'd0;
+      up_tx_len  <= 64'd0;
     end else begin
       up_wack <= up_wreq;
       up_rack <= up_rreq;
-      if (up_wreq && up_waddr == A_SCRATCH) up_scratch <= up_wdata;
+      if (up_wreq && up_waddr == A_SCRATCH)      up_scratch <= up_wdata;
+      if (up_wreq && up_waddr == A_TX_LEN)       up_tx_len[31:0]  <= up_wdata;
+      if (up_wreq && up_waddr == A_TX_LEN + 14'd1) up_tx_len[63:32] <= up_wdata;
       if (up_rreq) begin
         if (up_raddr == A_ID)                 up_rdata <= ID_VALUE;
         else if (up_raddr == A_SCRATCH)       up_rdata <= up_scratch;
@@ -209,7 +225,9 @@ module argus_flags (
         else if (up_raddr == A_RX_PEND)       up_rdata <= {30'd0, rx_pend_rd};
         else if (up_raddr == A_TX_SAT)        up_rdata <= {16'd0, tx_sat_rd};
         else if (up_raddr == A_TX_PEND)       up_rdata <= {30'd0, tx_pend_rd};
-        else if (up_raddr >= A_TX_CHK0 && up_raddr < A_TX_CHK0 + 14'd7)
+        else if (up_raddr == A_TX_LEN)        up_rdata <= up_tx_len[31:0];
+        else if (up_raddr == A_TX_LEN + 14'd1) up_rdata <= up_tx_len[63:32];
+        else if (up_raddr >= A_TX_CHK0 && up_raddr < A_TX_CHK0 + N_CHK)
           up_rdata <= tx_snap[32 * (up_raddr - A_TX_CHK0) +: 32];
         else                                  up_rdata <= 32'd0;
       end
@@ -259,10 +277,15 @@ module argus_flags (
     tx_sat       <= (tx_sat | tx_sat_in) & ~tx_sat_clr;
     tx_sat_ack   <= tx_sat_ack ^ tx_sat_edge;
     tx_chk_clear <= tx_chk_edge;
+`ifdef ARGUS_FLAGS_FAULT_LEN_LIVE
+    if (tx_chk_edge) tx_chk_length <= up_tx_len;
+`else
+    if (tx_chk_edge) tx_chk_length <= tx_len_sent;   // stable since the toggle
+`endif
     tx_chk_ack   <= tx_chk_ack ^ tx_chk_clear;
   end
 
-  sync_data #(.NUM_OF_BITS(242)) i_afl_tx_sync (.in_clk(tx_clk),
+  sync_data #(.NUM_OF_BITS(498)) i_afl_tx_sync (.in_clk(tx_clk),
     .in_data({tx_chk_ack, tx_sat_ack, tx_sat, tx_chk_status}),
     .out_clk(up_clk), .out_data(tx_snap));
 
@@ -281,17 +304,21 @@ module argus_flags (
 endmodule
 
 // One clear channel, AXI side. A write's mask is sent with a toggle (req);
-// the source domain answers by toggling ack. mask holds still while the
-// toggle is unanswered. A write meanwhile is queued and sent after the
-// answer. pending: a clear sent or queued, not yet answered.
+// the source domain answers by toggling ack. mask, and dout (din taken on
+// the same clock), hold still while the toggle is unanswered. A write
+// meanwhile is queued and sent after the answer. pending: a clear sent or
+// queued, not yet answered.
 module argus_flags_req #(
-  parameter W = 1
+  parameter W = 1,
+  parameter D = 1
 ) (
   input  wire         clk,
   input  wire [W-1:0] wmask,    // the bits one write clears; 0 when no write
   input  wire         ack,      // from the source domain's snapshot
+  input  wire [D-1:0] din,      // sent along with the mask
   output reg          req  = 1'b0,
   output reg  [W-1:0] mask = {W{1'b0}},
+  output reg  [D-1:0] dout = {D{1'b0}},
   output wire         pending
 );
   reg  [W-1:0] queued = {W{1'b0}};
@@ -301,6 +328,7 @@ module argus_flags_req #(
   always @(posedge clk)
     if (!busy && next != {W{1'b0}}) begin
       mask   <= next;
+      dout   <= din;
       queued <= {W{1'b0}};
       req    <= ~req;
     end else
