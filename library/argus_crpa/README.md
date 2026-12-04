@@ -31,5 +31,6 @@ Rules:
   CRPA's unmodified files (from the byte-identical commit `18cf53d69`) beside
   ours.
 
-Users: RX IQO (ARGUS-115), RX FIR and PHASE (ARGUS-117); later the TX instances.
+Users: RX IQO (ARGUS-115), RX FIR and PHASE (ARGUS-117); the TX instances in
+`../argus_chain/tx_chain.v` (ARGUS-120, rungs D.6 to D.8).
 Architecture: [RnP FPGA architecture](https://docs.google.com/document/d/1nIzCMTjgPtm3xxqsx5gFfC1N4cBrawC1t2JvFQwO0n4/edit), sections 2, 3 and 10.
