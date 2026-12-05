@@ -138,7 +138,13 @@ report_check cdc [expr {[llength $hits] == 0}] \
 
 # ---------------------------------------------------------------- timing
 report_timing_summary -max_paths 20 -file [file join $out timing.rpt]
-set routed [expr {[regexp {# of unrouted nets[^:]*:\s*0\s} [report_route_status -return_string]]}]
+# routed: every routable net fully routed, none with errors (a routed design's
+# report has no "unrouted nets" line at all)
+set rs [report_route_status -return_string]
+set routed [expr {[regexp {# of routable nets[^:]*:\s*(\d+)} $rs -> nr] &&
+                  [regexp {# of fully routed nets[^:]*:\s*(\d+)} $rs -> nf] &&
+                  [regexp {# of nets with routing errors[^:]*:\s*(\d+)} $rs -> ne] &&
+                  $nr > 0 && $nf == $nr && $ne == 0}]
 set ws [get_property SLACK [get_timing_paths -setup -max_paths 1]]
 set wh [get_property SLACK [get_timing_paths -hold -max_paths 1]]
 set det "[expr {$routed ? "routed" : "placed (estimate; hold not judged before routing)"}]: WNS $ws ns, WHS $wh ns"
