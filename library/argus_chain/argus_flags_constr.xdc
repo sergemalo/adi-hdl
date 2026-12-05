@@ -1,8 +1,8 @@
 # ARGUS-118, ARGUS-119 (RnP): clock-crossing constraints of argus_flags (s_axi_aclk,
 # rx_clk = divclk, tx_clk = l_clk). Same pattern as argus_spectrum_constr.xdc
-# and ADI's axi_dmac_constr.ttcl. Not yet run through a build: the block
-# design that instantiates argus_flags reads this file and its timing report
-# confirms it.
+# and ADI's axi_dmac_constr.ttcl. Run through the ARGUS-121 placement trial;
+# the block design reads this file (implementation only) and
+# timing/check_datapath_build.tcl checks it.
 #   - ASYNC_REG on every synchronizer stage;
 #   - sync_bits (the clear toggles, AXI to rx_clk and tx_clk) and the toggles
 #     inside sync_data: false path into their first stage, one bit each;
@@ -29,3 +29,19 @@ set_false_path -quiet \
 
 set_false_path -quiet \
   -from [get_cells -quiet -hier -filter {NAME =~ *i_afl_tx_chk_req/dout_reg*}]
+
+# CDC waivers (ARGUS-121, Serge, 2026-12-05): report_cdc cannot see the
+# mask's handshake above and lists mask -> sticky bits as critical (CDC-4,
+# or CDC-1 per bit). Scoped to each direction's own mask and sticky bits.
+create_waiver -type CDC -id CDC-1 -user RnP -description {ARGUS-121: argus_flags clear mask, held across its handshake} \
+  -from [get_pins -hier -filter {NAME =~ */argus_flags/inst/i_afl_rx_sat_req/mask_reg*/C}] \
+  -to   [get_pins -hier -filter {NAME =~ */argus_flags/inst/rx_sat_reg*/D}]
+create_waiver -type CDC -id CDC-4 -user RnP -description {ARGUS-121: argus_flags clear mask, held across its handshake} \
+  -from [get_pins -hier -filter {NAME =~ */argus_flags/inst/i_afl_rx_sat_req/mask_reg*/C}] \
+  -to   [get_pins -hier -filter {NAME =~ */argus_flags/inst/rx_sat_reg*/D}]
+create_waiver -type CDC -id CDC-1 -user RnP -description {ARGUS-121: argus_flags clear mask, held across its handshake} \
+  -from [get_pins -hier -filter {NAME =~ */argus_flags/inst/i_afl_tx_sat_req/mask_reg*/C}] \
+  -to   [get_pins -hier -filter {NAME =~ */argus_flags/inst/tx_sat_reg*/D}]
+create_waiver -type CDC -id CDC-4 -user RnP -description {ARGUS-121: argus_flags clear mask, held across its handshake} \
+  -from [get_pins -hier -filter {NAME =~ */argus_flags/inst/i_afl_tx_sat_req/mask_reg*/C}] \
+  -to   [get_pins -hier -filter {NAME =~ */argus_flags/inst/tx_sat_reg*/D}]

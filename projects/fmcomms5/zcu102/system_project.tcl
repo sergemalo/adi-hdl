@@ -44,13 +44,19 @@ adi_project_files fmcomms5_${BOARD_NAME} [list \
   "system_constr.xdc"\
   "system_constr_impl.xdc" \
   "$ad_hdl_dir/library/common/ad_iobuf.v" \
-  "$ad_hdl_dir/projects/common/${BOARD_NAME}/${BOARD_NAME}_system_constr.xdc" ]
+  "$ad_hdl_dir/projects/common/${BOARD_NAME}/${BOARD_NAME}_system_constr.xdc" \
+  "$ad_hdl_dir/library/argus_chain/argus_chain_constr.xdc" \
+  "$ad_hdl_dir/library/argus_chain/argus_flags_constr.xdc" ]
 
 ## fmcomms5 design is presenting hold time violations on some paths
 ## set the strategy to spread logic and help with hold time fixes
 set_property strategy Congestion_SpreadLogic_high [get_runs impl_1]
 # RnP ARGUS-108: its cells exist only once the design is linked.
 set_property USED_IN_SYNTHESIS false [get_files system_constr_impl.xdc]
+# RnP ARGUS-121: the same for the datapath's crossings (the chains, their
+# controllers and argus_flags are synthesized out of context).
+set_property USED_IN_SYNTHESIS false [get_files argus_chain_constr.xdc]
+set_property USED_IN_SYNTHESIS false [get_files argus_flags_constr.xdc]
 
 adi_project_run fmcomms5_${BOARD_NAME}
 source $ad_hdl_dir/library/axi_ad9361/axi_ad9361_delay.tcl
