@@ -149,6 +149,19 @@ foreach chain {rx tx} {
   }
 }
 
+# Each controller's ID word (offset 0): direction, block, map version, so the
+# seven IDs differ and a read of them alone shows a swapped or aliased address
+# (ARGUS-122, Serge 2026-12-06; argus_flags keeps "AFLG"). RnP rnp/regmap.py
+# holds the same values; library/argus_crpa/sim/run_id_sims.sh reads this table.
+foreach {cell id} {
+  rx_iq_ctrl    0x52495138  tx_iq_ctrl    0x54495138
+  rx_fir_ctrl   0x52464938  tx_fir_ctrl   0x54464938
+  rx_phase_ctrl 0x52504834  tx_phase_ctrl 0x54504834
+} {
+  set_property CONFIG.ID_VALUE $id [get_bd_cells $cell]
+}
+# "RIQ8" "TIQ8" / "RFI8" "TFI8" / "RPH4" "TPH4"
+
 create_bd_cell -type module -reference argus_flags argus_flags
 ad_connect util_ad9361_divclk/clk_out argus_flags/rx_clk
 ad_connect axi_ad9361_0/l_clk argus_flags/tx_clk
