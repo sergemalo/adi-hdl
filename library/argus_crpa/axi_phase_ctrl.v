@@ -4,7 +4,8 @@
 // phase/gain calibration stage. Mirrors axi_fir_ctrl.
 //
 // Register map (byte offsets), base 0x79080000:
-//   0x000  ID       (RO) = "PHG4" = 0x50484734
+//   0x000  ID       (RO) = ID_VALUE: "PHG4" = 0x50484734 by default; RnP sets
+//                          one per instance (system_bd.tcl, ARGUS-122)
 //   0x004  SCRATCH  (RW)
 //   0x008  CFG      (RW) [4:0] = coeff_frac (reserved: datapath shift is fixed at
 //                        the build-time COEFF_FRAC; CFG must read the same value)
@@ -28,7 +29,8 @@ module axi_phase_ctrl #(
   parameter integer COEFF_WIDTH        = 18,
   parameter integer COEFF_FRAC         = 16,
   parameter integer C_S_AXI_DATA_WIDTH = 32,
-  parameter integer C_S_AXI_ADDR_WIDTH = 16
+  parameter integer C_S_AXI_ADDR_WIDTH = 16,
+  parameter [31:0]  ID_VALUE           = 32'h50484734   // "PHG4"; RnP: one per instance (ARGUS-122)
 )(
   // datapath-facing outputs (to phase_bank)
   output wire                     active_sel,
@@ -61,7 +63,6 @@ module axi_phase_ctrl #(
   output wire                              s_axi_rvalid,
   input  wire                              s_axi_rready
 );
-  localparam [31:0] ID_VALUE = 32'h5048_4734;                 // "PHG4"
   localparam [COEFF_WIDTH-1:0] IDENT_A = (1 <<< COEFF_FRAC);   // 65536
   localparam [COEFF_WIDTH-1:0] IDENT_B = {COEFF_WIDTH{1'b0}};
 

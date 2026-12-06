@@ -32,7 +32,8 @@
 // =====================================================================
 //
 //   GLOBAL control (unchanged offsets from the single-channel block):
-//     0x000  ID        RO   reads 0x46495238 ("FIR8" -- marks the widened map)
+//     0x000  ID        RO   ID_VALUE: 0x46495238 ("FIR8" -- marks the widened map)
+//                           by default; RnP sets one per instance (ARGUS-122)
 //     0x004  SCRATCH   RW   free 32-bit register (AXI liveness test)
 //     0x008  CFG       RW   [4:0] coeff_frac (Q-format shift, ALL channels)
 //                           RnP: resets to 16, every bank to identity (below)
@@ -78,7 +79,8 @@
 module axi_fir_ctrl #(
   parameter NUM_CHANNELS = 8,     // FIR lanes fed by this block (<= 8)
   parameter NUM_COEFF    = 3,     // taps per lane (<= 32)
-  parameter COEFF_WIDTH  = 18
+  parameter COEFF_WIDTH  = 18,
+  parameter [31:0] ID_VALUE = 32'h46495238   // "FIR8"; RnP: one per instance (ARGUS-122)
 ) (
   // per-channel coefficient buses to the FIR datapath (s_axi_aclk domain).
   // channel c occupies bits [(c+1)*NUM_COEFF*COEFF_WIDTH-1 : c*NUM_COEFF*COEFF_WIDTH];
@@ -121,7 +123,6 @@ module axi_fir_ctrl #(
   input                                 s_axi_rready
 );
 
-  localparam [31:0] ID_VALUE = 32'h46495238;   // "FIR8"
 
   localparam TOTAL_COEFF = NUM_CHANNELS * NUM_COEFF;
 

@@ -19,7 +19,8 @@
 // =====================================================================
 // Register map (byte offsets from base)
 // =====================================================================
-//   0x000  ID       RO   0x49514338 ("IQC8")
+//   0x000  ID       RO   ID_VALUE: 0x49514338 ("IQC8") by default; RnP sets one
+//                        per instance (system_bd.tcl, ARGUS-122)
 //   0x004  SCRATCH  RW   free 32-bit register (AXI liveness test)
 //   0x008  CTRL     RW   [0] override_en   1 = inject, 0 = passthrough (live RX)
 //                        [1] pattern_mode  0 = DC, 1 = LFSR
@@ -40,7 +41,8 @@
 
 module axi_iq_ctrl #(
   parameter NUM_LANES  = 8,
-  parameter DATA_WIDTH = 16
+  parameter DATA_WIDTH = 16,
+  parameter [31:0] ID_VALUE = 32'h49514338   // "IQC8"; RnP: one per instance (ARGUS-122)
 ) (
   // to iq_override (s_axi_aclk domain)
   output                                  override_en,
@@ -78,8 +80,6 @@ module axi_iq_ctrl #(
   output      [31:0]                    s_axi_rdata,
   input                                 s_axi_rready
 );
-
-  localparam [31:0] ID_VALUE = 32'h49514338;   // "IQC8"
 
   // word addresses (byte offset >> 2)
   localparam [13:0] ADDR_ID      = 14'h000;
