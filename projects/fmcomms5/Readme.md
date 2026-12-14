@@ -22,7 +22,7 @@ $ bootgen -arch zynq -image zynq.bif -o BOOT.BIN -w
 ```
 2. Upload the new BOOT.BIN to the device (overwrite the old one)
 ```
-scp BOOT.BIN root@10.0.0.160:/boot/BOOT.BIN
+scp BOOT.BIN root@192.168.20.101:/boot/BOOT.BIN
 ```
 3. On the device, sync+reboot
 ```
